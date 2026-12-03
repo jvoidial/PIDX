@@ -22,6 +22,8 @@ module.exports = async function run() {
   s.ok("no inline <script> body", !/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i.test(htmlNoComments));
   s.ok("exactly one DOMContentLoaded listener", (app.match(/addEventListener\("DOMContentLoaded"/g) || []).length === 1);
   s.ok("no hardcoded private key literal", !/PRIVATE_KEY\s*[:=]\s*["']0x[0-9a-fA-F]{60,}/.test(app));
+  s.ok("guest seed uses CSPRNG", /GUEST_" \+ secureRandomHex\(16\)/.test(app) && !/GUEST_" \+ Math\.random/.test(app));
+  s.ok("engram seed uses CSPRNG", /seed = secureRandomHex\(32\)/.test(app));
 
   // ---- honest disclosure banner must be present and must not soften the risk ----
   {
@@ -51,7 +53,10 @@ module.exports = async function run() {
     s.eq("safeUrl blocks protocol-relative", A.safeUrl('//evil.example/x', ["uniswap.org"]), "#");
     s.ok("safeUrl allows listed host", A.safeUrl('https://app.uniswap.org/swap', ["uniswap.org"]) === 'https://app.uniswap.org/swap');
 
-    s.ok("isAddress accepts 20-byte", A.isAddress('0x95c7e2d53f4b615a50d4468dfd5aff850dc17f0c'));
+    const r1 = A.secureRandomHex(16), r2 = A.secureRandomHex(16);
+  s.ok("secureRandomHex returns 32 hex chars", /^[0-9a-f]{32}$/.test(r1));
+  s.ok("secureRandomHex does not repeat", r1 !== r2);
+  s.ok("isAddress accepts 20-byte", A.isAddress('0x95c7e2d53f4b615a50d4468dfd5aff850dc17f0c'));
     s.ok("isAddress rejects 32-byte", !A.isAddress('0x55a4a9360aa7bd9a4babf7a163c56f530ac1b5318fef77edfe9834ac9ab696a2'));
   }
 

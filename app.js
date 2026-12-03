@@ -118,6 +118,20 @@ function sanitizeHtml(dirty) {
   });
   return /<\s*(script|iframe|object|embed|img|svg|form|link|meta)\b|on\w+\s*=|javascript:/i.test(clean) ? "" : clean;
 }
+
+// Prefer the platform CSPRNG. Never use Math.random for seeds or identifiers
+// that are presented as cryptographic material.
+function secureRandomHex(byteCount) {
+  const bytes = new Uint8Array(byteCount);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
+  if (typeof ethers !== "undefined" && typeof ethers.randomBytes === "function") {
+    return ethers.hexlify(ethers.randomBytes(byteCount)).slice(2);
+  }
+  throw new Error("secure random source unavailable");
+}
 function setSafeText(el, value) { if (el) el.textContent = sanitizeHtml(value); }
 
 // fetch() with a hard deadline. Rejects with AbortError on timeout so callers
@@ -435,7 +449,8 @@ function generateAutoEngram() {
     catch (_) { localStorage.removeItem("ebank_immortality_engram"); }
   }
   if (typeof ethers === "undefined") return;
-  const seed = Date.now().toString() + Math.random().toString() + navigator.userAgent;
+  let seed;
+  try { seed = secureRandomHex(32) + "|" + Date.now(); } catch (_) { return; }
   const hash = ethers.keccak256(ethers.toUtf8Bytes(seed));
   const engramId = "0x" + hash.substring(2, 8) + "..." + hash.substring(58, 64);
   const baseMap = { "0":"A","1":"C","2":"G","3":"T","4":"A","5":"C","6":"G","7":"T","8":"A","9":"C","a":"G","b":"T","c":"A","d":"C","e":"G","f":"T" };
@@ -495,8 +510,13 @@ function initiateResonance() {
   let walletSeed = connectedWallet, isGuest = false;
   if (!walletSeed) {
     isGuest = true;
-    walletSeed = localStorage.getItem("guest_soul_seed") || ("GUEST_" + Math.random().toString(36).substring(2) + Date.now());
-    try { localStorage.setItem("guest_soul_seed", walletSeed); } catch (_) {}
+    try {
+      walletSeed = localStorage.getItem("guest_soul_seed") || ("GUEST_" + secureRandomHex(16));
+      localStorage.setItem("guest_soul_seed", walletSeed);
+    } catch (_) {
+      alert("Secure random source unavailable. Use a wallet instead.");
+      return;
+    }
   }
 
   const btn = $("resonance-initiate-btn");
@@ -1268,6 +1288,7 @@ window.PIDX_APP = {
   sanitizeHtml: sanitizeHtml,
   safeUrl: safeUrl,
   isAddress: isAddress,
+  secureRandomHex: secureRandomHex,
   jsonRpc: jsonRpc,
   erc20BalanceOf: erc20BalanceOf,
   updateBotGate: updateBotGate,
