@@ -4,7 +4,7 @@
 // frontend ships must be well-formed and must agree with tokens.json.
 const fs = require("fs");
 const path = require("path");
-const { suite, ROOT } = require("./harness");
+const { boot, wait, suite, ROOT } = require("./harness");
 
 module.exports = async function run() {
   const s = suite("magic constants");
@@ -52,6 +52,23 @@ module.exports = async function run() {
     !/id="locker-status"[^>]*>ACTIVE</.test(html));
   s.ok("locker badge is wired to a live status setter", /function setLockerStatus/.test(app));
   s.ok("no-liquidity state exists", /NO LIQUIDITY/.test(app));
+
+  // ---- the locker badge reflects the on-chain position count ----
+  for (const [hex, expected] of [["0x2", /2 POSITIONS/], ["0x0", /NO POSITIONS/]]) {
+    const { w } = boot({
+      fetch: (url, init) => {
+        if (init && init.method === "POST") {
+          const body = JSON.parse(init.body);
+          if (body.method === "eth_call") return { ok: true, status: 200, json: async () => ({ result: hex }) };
+          return { ok: true, status: 200, json: async () => ({ result: "0x100" }) };
+        }
+        return { ok: true, status: 200, json: async () => ([]) };
+      }
+    });
+    await wait(400);
+    const badge = w.document.getElementById("locker-status");
+    s.ok("locker badge shows " + expected.source, badge && expected.test(badge.textContent));
+  }
 
   return s.done();
 };
