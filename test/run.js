@@ -9,7 +9,8 @@ const suites = [
   require("./magics.test"),
   require("./gate.test"),
   require("./tokenomics.test"),
-  require("./engine.test")
+  require("./engine.test"),
+  require("./quantum.test")
 ];
 
 (async () => {

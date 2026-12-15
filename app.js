@@ -1602,6 +1602,9 @@ function startRpcHealth() {
 // --- Upgrade: token gate for the bots (requires >= 1,000 PIDX).
 let botGateUnlocked = false;
 let botGateTimer = null;
+let qcsCompromised = false;
+let lastDelegated = null;
+let lastGateBalance = null;
 
 function fmtPidx(v) {
   return (Number(v) / 1e18).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -1620,6 +1623,7 @@ async function updateWalletSafety() {
     setSafety("safety-delegation", "—", "var(--dim)");
     setSafety("safety-gate", "—", "var(--dim)");
     if (revoke) revoke.style.display = "none";
+    lastDelegated = null;
     return;
   }
   if (revoke) {
@@ -1642,6 +1646,8 @@ async function updateWalletSafety() {
   } catch (_) {
     setSafety("safety-delegation", "UNKNOWN", "#ffaa00");
   }
+  lastDelegated = delegated;
+  if (delegated === true) qcsCompromised = true;
   const state = delegated ? "DANGER" : (chainOk === false ? "WRONG CHAIN" : "OK");
   setSafety("safety-state", state, state === "OK" ? "#00ffcc" : "#ff5c5c");
 }
@@ -1654,21 +1660,24 @@ async function updateBotGate() {
     [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = true; b.textContent = "Locked"; b.style.background = "#333"; b.style.color = "#888"; b.style.cursor = "not-allowed"; } });
     [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = label; s.style.color = color; s.style.borderColor = color; } });
   };
-  updateWalletSafety().catch(() => {});
+  await updateWalletSafety().catch(() => {});
   if (!connectedWallet) {
+    lastGateBalance = null;
     lock("LOCKED", "#ffaa00");
     return;
   }
   let bal;
   try { bal = await erc20BalanceOf(PIDX_ADDR, connectedWallet); }
   catch (e) {
+    lastGateBalance = null;
     lock("UNVERIFIED", "#ff5c5c");
     setSafety("safety-gate", "UNVERIFIED", "#ff5c5c");
     logMemory("Token gate: could not read PIDX balance — locked.", "#ff5c5c");
     return;
   }
 
-  botGateUnlocked = bal >= BOT_MIN_PIDX;
+  botGateUnlocked = bal >= BOT_MIN_PIDX && !qcsCompromised;
+  lastGateBalance = bal;
   if (botGateUnlocked) {
     [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = false; b.style.background = "#00ffcc"; b.style.color = "#000"; b.style.cursor = "pointer"; } });
     updateBotsUI(); // now owns the label: PAUSED (ready) / ACTIVE (running)
@@ -1682,6 +1691,73 @@ async function updateBotGate() {
   if (botGateTimer === null) {
     botGateTimer = setInterval(() => { if (connectedWallet) updateBotGate().catch(() => {}); }, 60000);
   }
+}
+
+// --- Quantum Control System: continuous security invariants + enforcement.
+function qcsControls() {
+  const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  const csp = meta ? (meta.getAttribute("content") || "") : "";
+  const cspOk = /default-src\s+'none'/.test(csp) && /script-src\s+'self'/.test(csp) && !/script-src[^;]*'unsafe-inline'/.test(csp);
+  const ttOk = /require-trusted-types-for\s+'script'/.test(csp) && /trusted-types\s+\S+/.test(csp);
+  const pid = FALLBACK_TOKENS.find(t => t.id === "pidx");
+  const canonicalOk = !!pid && String(pid.address).toLowerCase() === PIDX_ADDR.toLowerCase();
+  const vaultOk = /AES-256-GCM/.test(SecurityVault.cipher) && /PBKDF2-SHA256/.test(SecurityVault.kdf) && SecurityVault.iterations >= 310000;
+  const hasProvider = typeof window.ethereum !== "undefined";
+  const guardOk = hasProvider ? EIP7702Guard.isInstalled() : null;
+  const rpcAge = lastBlockAt ? Date.now() - lastBlockAt : null;
+  const gateOk = (connectedWallet && lastGateBalance != null && !qcsCompromised)
+    ? botGateUnlocked === (lastGateBalance >= BOT_MIN_PIDX)
+    : null;
+
+  return [
+    { id: "csp", label: "CSP locked", state: cspOk ? "pass" : "fail", critical: false },
+    { id: "trusted-types", label: "Trusted Types", state: ttOk ? "pass" : "fail", critical: false },
+    { id: "guard", label: "7702 guard", state: guardOk === null ? "na" : (guardOk ? "pass" : "fail"), critical: true },
+    { id: "delegation", label: "Wallet delegation", state: lastDelegated === null ? "na" : (lastDelegated ? "fail" : "pass"), critical: true },
+    { id: "canonical", label: "Canonical token", state: canonicalOk ? "pass" : "fail", critical: false },
+    { id: "vault", label: "Vault AES-256", state: vaultOk ? "pass" : "fail", critical: false },
+    { id: "rpc", label: "RPC freshness", state: rpcAge === null ? "na" : (rpcAge < 60000 ? "pass" : "fail"), critical: false },
+    { id: "gate", label: "Token gate", state: gateOk === null ? "na" : (gateOk ? "pass" : "fail"), critical: false },
+  ];
+}
+
+function renderQCS(controls, state) {
+  const colors = { SECURE: "#00ffcc", STANDBY: "#ffaa00", DEGRADED: "#ffaa00", COMPROMISED: "#ff5c5c" };
+  const badge = $("qcs-state");
+  if (badge) { badge.textContent = state; badge.style.color = colors[state] || "#ffaa00"; badge.style.borderColor = colors[state] || "#ffaa00"; }
+  const box = $("qcs-controls");
+  if (!box) return;
+  clearEl(box);
+  controls.forEach(c => {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex; justify-content:space-between; gap:8px; font-family:monospace; font-size:0.7rem; border-bottom:1px solid #112233; padding:4px 0;";
+    const label = document.createElement("span");
+    label.textContent = c.label;
+    label.style.color = "#8899a6";
+    const value = document.createElement("span");
+    value.textContent = c.state.toUpperCase();
+    value.style.color = c.state === "pass" ? "#00ffcc" : (c.state === "fail" ? "#ff5c5c" : "#ffaa00");
+    row.appendChild(label); row.appendChild(value); box.appendChild(row);
+  });
+}
+
+function runQCS() {
+  const controls = qcsControls();
+  const compromised = controls.some(c => c.critical && c.state === "fail");
+  const failed = controls.some(c => c.state === "fail");
+  const state = compromised ? "COMPROMISED" : (failed ? "DEGRADED" : (connectedWallet ? "SECURE" : "STANDBY"));
+  const was = qcsCompromised;
+  qcsCompromised = compromised;
+  renderQCS(controls, state);
+  if (compromised && !was) logMemory("Quantum Control System: COMPROMISED — bots locked.", "#ff5c5c");
+  if (!compromised && was) logMemory("Quantum Control System: recovered.", "#00ffcc");
+  if (compromised) updateBotGate().catch(() => {});
+  return state;
+}
+
+function startQCS() {
+  runQCS();
+  setInterval(runQCS, 10000);
 }
 
 // --- Upgrade: on-chain proof of lock (bounded, RPC-fallback aware).
@@ -1802,6 +1878,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("withdraw-lock-btn")?.addEventListener("click", withdrawPosition);
 
   startChainEngine();
+  startQCS();
   startEbankEngine();
   generateAutoEngram();
   loadGrids();
@@ -1832,6 +1909,8 @@ window.PIDX_APP = {
   updateWalletSafety: updateWalletSafety,
   setLiveBlock: setLiveBlock,
   updateEngineMetrics: updateEngineMetrics,
+  runQCS: runQCS,
+  qcsControls: qcsControls,
   fetchLockedPositions: fetchLockedPositions,
   refreshBurnCounter: refreshBurnCounter,
   refreshRpcHealth: refreshRpcHealth,
