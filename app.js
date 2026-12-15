@@ -1330,6 +1330,156 @@ function startAGIBrain() {
   });
 }
 
+// ---------------------------------------------------------- VoidASI analyst
+// Deterministic, local model. It reads the same on-chain facts the page shows
+// and scores them with fixed weights. No external model, no API key, no
+// prediction: the same inputs always produce the same verdict.
+const VOIDASI_FALLBACK = {
+  supply: 1e9,
+  treasuryPct: 99.9997,
+  poolPct: 0.0000386,
+  floatTokens: 2564.25,
+  gateMin: 1000,
+  mintable: false,
+  burnable: false,
+  owner: null,
+  verifiedSource: true
+};
+
+function voidasiAssess(i) {
+  const clamp = (n) => Math.max(0, Math.min(100, n));
+  const supply = Number(i.supply || 1e9);
+  const treasuryPct = Number.isFinite(Number(i.treasuryPct)) ? Number(i.treasuryPct) : 100;
+  const poolPct = Number.isFinite(Number(i.poolPct)) ? Number(i.poolPct) : 0;
+  const floatTokens = Number(i.floatTokens || supply * (1 - treasuryPct / 100));
+  const gateMin = Number(i.gateMin || 1000);
+  const gateShare = floatTokens > 0 ? gateMin / floatTokens : 1;
+
+  const components = [
+    { id: "custody", label: "Custody distribution", weight: 30, score: clamp(100 - treasuryPct) },
+    { id: "liquidity", label: "Liquidity depth", weight: 25, score: clamp(Math.log10(1 + poolPct * 1e4) * 33) },
+    { id: "immutability", label: "Contract immutability", weight: 20,
+      score: (i.mintable ? 0 : 40) + (i.burnable ? 0 : 30) + (i.owner ? 0 : 30) },
+    { id: "liveness", label: "Chain liveness", weight: 10,
+      score: Number.isFinite(Number(i.blockTimeS))
+        ? clamp(100 - Math.abs(Number(i.blockTimeS) - 2) * 25) : 50 },
+    { id: "gate", label: "Gate accessibility", weight: 10, score: clamp(100 * (1 - gateShare)) },
+    { id: "provenance", label: "Source provenance", weight: 5, score: i.verifiedSource ? 100 : 50 }
+  ];
+  const score = Math.round(components.reduce((a, c) => a + c.score * c.weight / 100, 0));
+  const verdict = score >= 80 ? "RESILIENT" : score >= 60 ? "DEVELOPING" : score >= 30 ? "FRAGILE" : "CRITICAL";
+
+  const recs = [];
+  if (components[0].score < 50) recs.push("Move treasury supply into a timelocked distributor or burn it.");
+  if (components[1].score < 50) recs.push("Lock the LP and add depth; the pool cannot absorb a real trade.");
+  if (components[2].score < 100) recs.push("Remove mint, burn, or owner entry points.");
+  if (components[4].score < 50) recs.push("Lower the gate or widen the float so the gate is reachable.");
+  if (components[3].score < 50) recs.push("Check the Base RPC; block samples are stale or missing.");
+  if (!recs.length) recs.push("No blocking issue in the sampled inputs.");
+
+  return { score, verdict, components, recommendations: recs.slice(0, 3), gateShare, floatTokens, poolPct, treasuryPct };
+}
+
+function renderVoidASI(a) {
+  const scoreEl = $("voidasi-score");
+  if (scoreEl) scoreEl.textContent = a.score + "/100";
+  const verdictEl = $("voidasi-verdict");
+  if (verdictEl) {
+    verdictEl.textContent = a.verdict;
+    verdictEl.style.color = a.verdict === "RESILIENT" ? "#00ffcc"
+      : a.verdict === "DEVELOPING" ? "#ffaa00" : "#ff5c5c";
+  }
+  const summary = $("voidasi-summary");
+  if (summary) {
+    summary.textContent = "Deterministic model. Gate is " + (a.gateShare * 100).toFixed(1) +
+      "% of the " + Math.round(a.floatTokens).toLocaleString() + " PIDX float outside the treasury. No external LLM, no prediction.";
+  }
+
+  const comps = $("voidasi-components");
+  if (comps) {
+    clearEl(comps);
+    a.components.forEach((c) => {
+      const row = document.createElement("div");
+      row.style.cssText = "margin:7px 0;";
+      const top = document.createElement("div");
+      top.style.cssText = "display:flex;justify-content:space-between;font-size:0.72rem;color:#8899a6;";
+      const label = document.createElement("span"); label.textContent = c.label;
+      const val = document.createElement("span"); val.textContent = Math.round(c.score) + "/100";
+      top.appendChild(label); top.appendChild(val);
+      const bar = document.createElement("div");
+      bar.style.cssText = "height:4px;background:#1a2a33;border-radius:2px;margin-top:3px;";
+      const fill = document.createElement("div");
+      fill.style.cssText = "height:4px;border-radius:2px;width:" + Math.round(c.score) +
+        "%;background:" + (c.score >= 60 ? "#00ffcc" : c.score >= 30 ? "#ffaa00" : "#ff5c5c") + ";";
+      bar.appendChild(fill);
+      row.appendChild(top); row.appendChild(bar);
+      comps.appendChild(row);
+    });
+  }
+
+  const recs = $("voidasi-recs");
+  if (recs) {
+    clearEl(recs);
+    a.recommendations.forEach((r) => {
+      const li = document.createElement("li"); li.textContent = r; recs.appendChild(li);
+    });
+  }
+
+  const btc = $("voidasi-btc");
+  if (btc) {
+    clearEl(btc);
+    const rows = [
+      ["Fixed cap", "1,000,000,000", "21,000,000", "Scarcity is not the gap."],
+      ["Issuance", "none after genesis", "halving schedule", "Both are fixed-supply."],
+      ["Custody", (100 - a.components[0].score).toFixed(4) + "% treasury", "distributed", "The largest gap."],
+      ["Liquidity", a.poolPct.toFixed(6) + "% of supply in the pool", "deep global market", "A real trade moves PIDX far more."],
+      ["Track record", "months", "15+ years", "Time cannot be compressed."],
+      ["Provenance", "BaseScan Exact Match", "open source", "Both are verifiable."]
+    ];
+    rows.forEach((r) => {
+      const line = document.createElement("div");
+      line.style.cssText = "display:grid;grid-template-columns:110px 1fr 1fr 1.4fr;gap:8px;border-bottom:1px solid #14232b;padding:4px 0;";
+      r.forEach((cell) => {
+        const span = document.createElement("span"); span.textContent = cell; line.appendChild(span);
+      });
+      btc.appendChild(line);
+    });
+  }
+}
+
+async function startVoidASI() {
+  let m = { ...VOIDASI_FALLBACK };
+  try {
+    const r = await fetchWithTimeout("tokenomics.json", LOCAL_TIMEOUT);
+    if (r.ok) {
+      const j = await r.json();
+      if (j && j.deployed && j.deployed.address) {
+        const supply = Number(j.totalSupply) || 1e9;
+        const treasuryPct = Number(j.deployed.treasury_pct);
+        m = {
+          supply,
+          treasuryPct,
+          poolPct: Number(j.deployed.pool_pct),
+          floatTokens: Number(j.deployed.float_tokens) || supply * (1 - treasuryPct / 100),
+          gateMin: Number(j.gate && j.gate.minTokens) || 1000,
+          mintable: !!j.deployed.mintable,
+          burnable: !!j.deployed.burnable,
+          owner: j.deployed.owner || null,
+          verifiedSource: true
+        };
+      }
+    }
+  } catch (_) { /* fallback facts above */ }
+
+  const render = () => {
+    const seen = (lastBlockNum != null && engineStartBlock != null) ? Math.max(0, lastBlockNum - engineStartBlock) : 0;
+    const avg = blockTimes.length ? blockTimes.reduce((x, y) => x + y, 0) / blockTimes.length : null;
+    renderVoidASI(voidasiAssess({ ...m, blocksSeen: seen, blockTimeS: avg }));
+  };
+  render();
+  setInterval(render, 15000);
+}
+
 // ------------------------------------------------- PIDX Locker (Web3)
 let lockerBusy = false;
 
@@ -1898,6 +2048,7 @@ window.addEventListener("DOMContentLoaded", () => {
   runSafety();
   startBotsEngine();
   startAGIBrain();
+  startVoidASI();
   restoreResonance();
 
   // Ecosystem upgrades.
@@ -1928,5 +2079,7 @@ window.PIDX_APP = {
   initiateResonance: initiateResonance,
   unlockIdentity: unlockIdentity,
   scrubLegacyPii: scrubLegacyPii,
-  restoreResonance: restoreResonance
+  restoreResonance: restoreResonance,
+  voidasiAssess: voidasiAssess,
+  startVoidASI: startVoidASI
 };
