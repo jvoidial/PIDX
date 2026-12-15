@@ -22,5 +22,19 @@
     "@openzeppelin/contracts": "^5.0.1",
     "dotenv": "^16.4.1",
     "ethers": "^6.17.0"
+  },
+  "overrides": {
+    "ethers": {
+      "ws": "8.23.2"
+    },
+    "jsdom": {
+      "ws": "8.23.2"
+    },
+    "@ethersproject/providers": {
+      "ws": "8.23.2"
+    },
+    "tmp": "0.2.7",
+    "cross-spawn": "7.1.2",
+    "serialize-javascript": "7.1.3"
   }
 }

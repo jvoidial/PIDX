@@ -9,12 +9,17 @@
   - script-src              : only our own JS + the two pinned CDN libs (locked by SRI below).
                               No 'unsafe-inline' => inline <script> and inline event handlers are dead on arrival.
   - connect-src             : only the APIs this app really talks to (DexScreener, GoPlus, Base RPC) + same-origin files.
+  - object/frame/child/worker/media-src: 'none' => no plugin, embed, worker or media abuse.
+  - script-src-attr         : 'none' => inline event handlers (onclick=...) are refused even if script-src changes.
+  - require-trusted-types-for 'script': DOM XSS sinks (innerHTML, eval, ...) only accept TrustedHTML,
+                              and only the pinned DOMPurify policy may mint it. The runtime never
+                              assigns innerHTML; it builds nodes with DOM APIs.
   - object-src/base-uri/form-action: 'none' => no plugin abuse, no <base> hijack, no form exfiltration.
   NOTE: frame-ancestors / report-to are header-only directives and are ignored in a <meta> tag,
         so they are intentionally omitted. If you ever move off GitHub Pages, also send
         X-Frame-Options: DENY, X-Content-Type-Options: nosniff and frame-ancestors 'none' as HTTP headers.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.dexscreener.com https://api.geckoterminal.com https://api.gopluslabs.io https://mainnet.base.org https://base-rpc.publicnode.com wss://mainnet.base.org; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.dexscreener.com https://api.geckoterminal.com https://api.gopluslabs.io https://mainnet.base.org https://base-rpc.publicnode.com wss://mainnet.base.org; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; trusted-types dompurify; require-trusted-types-for 'script'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>✧ THE COSMIC SCRIBE ✧</title>
 <link rel="stylesheet" href="style.css?v=100130">
@@ -53,13 +58,15 @@
 <main>
   <!--
     HONEST DISCLOSURE BANNER — every figure below was read directly from Base mainnet
-    and is independently reproducible (verified 2026-11-13):
+    and is independently reproducible (verified 2026-12-15):
       token 0x95c7e2d5…  vault()          = 0xfAcb5905E1E592D69a2AE0aFf6F82330c07e4312
       vault setVault()                     reverts "vault already set" (one-shot, permanent)
       vault owner()                        = 0x3212D08f2ad637918bd90932829159874E39bE4c (EIP-7702 delegated EOA)
       token owner()                        reverts — no owner()/renounceOwnership() exists
-      treasury 0x6f5c5B21…                 holds ~99.99% of all four tokens; owns the PIDXLocker
-      PIDXLocker holds 1 Uniswap V3 position NFT with liquidity = 0
+      treasury 0x6f5c5B21…                 holds ~100% of SGUIDE and VDOO, 84.31% of PENNIES, 0 PIDX
+      burn 0x…dEaD                         holds 999,994,369.13 PIDX (99.9994% of supply)
+      duplicate 0xa36E026F…                same name/symbol/supply; not the ecosystem token
+      PIDXLocker position count is read live; liquidity was 0 at verification
     Do NOT remove this banner until a non-mintable V2 migration is complete.
   -->
   <section class="grid-section" id="disclosure-section" role="alert" aria-label="Honest token disclosure">
@@ -69,8 +76,10 @@
         <li style="margin-bottom:9px;">🚨 <strong style="color:#ff5c5c;">The PIDX token contract retains owner mint &amp; burn powers.</strong> GoPlus reports <code>is_mintable: 1</code> and <code>owner_change_balance: 1</code>: the vault can mint unlimited new PIDX (no supply cap) and can burn any holder's balance.</li>
         <li style="margin-bottom:9px;">🔒 Those powers are gated to the vault contract <span data-address="0xfAcb5905E1E592D69a2AE0aFf6F82330c07e4312" style="color:#ffaa00;word-break:break-all;">0xfAcb5905E1E592D69a2AE0aFf6F82330c07e4312</span>, whose <code>setVault()</code> is one-shot — it now reverts <code>"vault already set"</code> and can never be redirected.</li>
         <li style="margin-bottom:9px;">🧊 The contract is <strong>immutable</strong>. There is no <code>owner()</code> and no <code>renounceOwnership()</code>, so this <em>cannot</em> be patched in place. A <strong>V2 non-mintable token migration is being planned</strong> to resolve it.</li>
-        <li style="margin-bottom:9px;">💧 Locked liquidity locker (Uniswap V3): <span data-address="0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD" style="color:#00ffcc;word-break:break-all;">0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD</span> — currently holds 1 position NFT with <strong>0 liquidity</strong>.</li>
-        <li style="margin-bottom:9px;">🐋 <strong>Concentration risk:</strong> treasury <span data-address="0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C" style="color:#ffaa00;word-break:break-all;">0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C</span> holds ~99.99% of all four tokens.</li>
+        <li style="margin-bottom:9px;">💧 Locked liquidity locker (Uniswap V3): <span data-address="0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD" style="color:#00ffcc;word-break:break-all;">0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD</span> — position count is read live in the card above; liquidity is currently <strong>0</strong>.</li>
+        <li style="margin-bottom:9px;">🔥 <strong>PIDX is almost entirely burned:</strong> 999,994,369.13 of 1,000,000,000 PIDX (99.9994%) sits at the burn address <span data-address="0x000000000000000000000000000000000000dEaD" style="color:#ff5c5c;word-break:break-all;">0x…dEaD</span>; circulating supply is ~5,631. The treasury holds 0 PIDX.</li>
+        <li style="margin-bottom:9px;">⚠️ <strong>Only one PIDX contract is canonical:</strong> <span data-address="0x95c7e2d53f4b615a50d4468dfd5aff850dc17f0c" style="color:#00ffcc;word-break:break-all;">0x95c7…7f0c</span>. A second contract <span data-address="0xa36E026FC453880537e10d21fC139439bD2702fc" style="color:#ffaa00;word-break:break-all;">0xa36E…02fc</span> reports the same name, symbol, and supply and is <strong>not</strong> the ecosystem token.</li>
+        <li style="margin-bottom:9px;">🐋 <strong>Concentration risk:</strong> treasury <span data-address="0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C" style="color:#ffaa00;word-break:break-all;">0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C</span> holds ~100% of SGUIDE and VDOO and 84.31% of PENNIES.</li>
         <li>🧪 <strong>This dashboard shows real, unfiltered data — including the bad parts.</strong> Do not buy more than you can afford to lose.</li>
       </ul>
     </div>
@@ -80,7 +89,8 @@
     <div style="background: linear-gradient(135deg, rgba(255,0,85,0.05) 0%, rgba(0,0,0,0.9) 100%); border: 1px solid #ff0055; border-radius: 16px; padding: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
         <div>
           <h3 style="color: #ff0055; font-family: monospace; font-size: 1.1rem; margin: 0;">SIGNATURE GUARD ACTIVE</h3>
-          <p style="color: #8899a6; font-size: 0.75rem; margin-top: 5px;">Blocks eth_sign, eth_signTransaction, personal_sign and wallet-delegation (authorizationList) drainers before any wallet popup.</p>
+          <p style="color: #8899a6; font-size: 0.75rem; margin-top: 5px;">Blocks eth_sign, personal_sign, every eth_signTypedData* request (Permit / Permit2 / Seaport), EIP-7715 permission grants and wallet-delegation (authorizationList) drainers before any wallet popup. Patches every injected provider, including EIP-6963 wallets.</p>
+          <p style="color: #8899a6; font-size: 0.7rem; margin-top: 5px;">Post-quantum posture: local secrets use AES-256-GCM (≈128-bit security under Grover) with PBKDF2-SHA-256. Wallet signatures remain classical ECDSA/secp256k1, which is not post-quantum; migrating those depends on wallet and chain support. No browser-native ML-KEM/ML-DSA exists yet, so no quantum key exchange is claimed.</p>
         </div>
         <div id="eip-guard-badge" style="background: rgba(0,255,204,0.1); border: 1px solid #00ffcc; padding: 6px 14px; border-radius: 20px; color: #00ffcc; font-family: monospace; font-size: 0.8rem; font-weight: bold;">ENABLED</div>
     </div>
@@ -114,9 +124,16 @@
         </div>
       </div>
       <div id="resonance-input-div" style="margin-top:15px; border-top:1px dashed #00ffcc; padding-top:15px;">
-        <p style="color:#00ffcc; font-size:0.75rem; margin-bottom:8px;">🧬 HUMAN IDENTITY INPUT (NHS Barcode / Personal ID):</p>
-        <input type="text" id="resonance-human-id" placeholder="Enter your identity code..." style="width:100%; padding:10px; background:#000; border:1px solid #00ffcc; color:#00ffcc; font-family:monospace; margin-bottom:10px; border-radius:4px; box-sizing:border-box;">
+        <p style="color:#00ffcc; font-size:0.75rem; margin-bottom:8px;">🧬 OPTIONAL IDENTITY SALT (any phrase — never transmitted):</p>
+        <input type="text" id="resonance-human-id" autocomplete="off" spellcheck="false" placeholder="Any phrase. Held in memory, never stored in plaintext." style="width:100%; padding:10px; background:#000; border:1px solid #00ffcc; color:#00ffcc; font-family:monospace; margin-bottom:10px; border-radius:4px; box-sizing:border-box;">
+        <p style="color:#8899a6; font-size:0.68rem; margin-bottom:10px; line-height:1.5;">Do not enter an NHS number, passport number or anything you would not paste in public. This value stays in this tab's memory by default. It is never sent over the network.</p>
+        <label style="display:flex; align-items:flex-start; gap:8px; color:#8899a6; font-size:0.7rem; margin-bottom:8px; cursor:pointer;">
+          <input type="checkbox" id="resonance-remember" style="margin-top:2px; accent-color:#00ffcc;">
+          <span>Remember on this device (encrypted locally with AES-256-GCM)</span>
+        </label>
+        <input type="password" id="resonance-passphrase" autocomplete="new-password" placeholder="Passphrase (12+ chars) — only needed to save or unlock" style="width:100%; padding:10px; background:#000; border:1px solid #00ffcc; color:#00ffcc; font-family:monospace; margin-bottom:10px; border-radius:4px; box-sizing:border-box;">
         <button id="resonance-initiate-btn" class="btn-primary" style="width:100%; background:#00ffcc; color:#000; border:none; padding:10px; border-radius:4px; font-weight:bold; cursor:pointer;">Initialize Resonance Protocol</button>
+        <button id="resonance-unlock-btn" style="width:100%; background:#111; color:#00ffcc; border:1px solid #00ffcc; padding:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-top:8px;">Unlock Saved Identity</button>
       </div>
     </div></div>
   </section>
@@ -137,7 +154,7 @@
       <div class="mikoshi-card" style="border-color: #8247e5; box-shadow: 0 0 20px rgba(130,71,229,0.2); max-width: 100%;">
         <div class="mikoshi-header" style="border-bottom-color: #8247e5;">
             <span class="mikoshi-title" style="color: #8247e5; text-shadow: 0 0 5px #8247e5;">LIQUIDITY LOCKER</span>
-            <span class="mikoshi-status" id="locker-status" style="color: #00ffcc;">ACTIVE</span>
+            <span class="mikoshi-status" id="locker-status" style="color: #ffaa00;">CHECKING</span>
         </div>
         <div style="font-family: monospace; font-size: 0.8rem; color: #8899a6; margin-bottom: 15px;">
             <p>🔗 <strong>CONTRACT:</strong> <span id="locker-addr" data-address="0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD" style="color:#8247e5; word-break:break-all;">0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD</span></p>

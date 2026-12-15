@@ -5,6 +5,7 @@
 // stubbed network so the runtime can be exercised without touching the internet.
 const fs = require("fs");
 const path = require("path");
+const nodeCrypto = require("crypto");
 const { JSDOM } = require("jsdom");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -45,7 +46,11 @@ function boot(opts = {}) {
 
   if (opts.ethereum) w.ethereum = opts.ethereum;
   if (opts.WebSocket !== undefined) w.WebSocket = opts.WebSocket;
-  if (opts.globals) for (const k of Object.keys(opts.globals)) w[k] = opts.globals[k];
+  if (opts.globals) for (const k of Object.keys(opts.globals)) defineGlobal(w, k, opts.globals[k]);
+
+  if (nodeCrypto.webcrypto) defineGlobal(w, "crypto", nodeCrypto.webcrypto);
+  defineGlobal(w, "TextEncoder", TextEncoder);
+  defineGlobal(w, "TextDecoder", TextDecoder);
 
   w.eval(PURIFY);
   w.eval(APP);
@@ -56,6 +61,14 @@ function boot(opts = {}) {
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// jsdom ships getRandomValues but no SubtleCrypto, TextEncoder or TextDecoder.
+// Give the sandbox the same primitives a real browser has so SecurityVault can
+// be exercised against real AES-GCM / PBKDF2 rather than a mock.
+function defineGlobal(w, key, value) {
+  try { Object.defineProperty(w, key, { value: value, configurable: true, writable: true }); }
+  catch (_) { try { w[key] = value; } catch (_) {} }
+}
 
 // Tiny assertion recorder.
 function suite(name) {
