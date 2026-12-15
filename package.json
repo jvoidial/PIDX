@@ -7,7 +7,8 @@
     "compile": "node scripts/compile.js",
     "deploy": "node scripts/deploy.js",
     "verify": "node scripts/verify.js",
-    "test": "node test/run.js"
+    "test": "node test/run.js",
+    "audit:prod": "npm audit --omit=dev --audit-level=high"
   },
   "keywords": [],
   "author": "",
