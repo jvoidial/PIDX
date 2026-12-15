@@ -181,10 +181,14 @@
     <div class="ebank-grid"><div class="ebank-stat"><span class="label">Simulated Principal</span><span class="value" id="ebank-principal">1,000.0000 PIDX</span></div><div class="ebank-stat"><span class="label">Simulated Yield (Auto)</span><span class="value" id="ebank-yield" style="color:#00ffcc;">+ 0.00000000 PIDX</span></div><div class="ebank-stat"><span class="label">Burn Address Balance (Live · 0x000…dEaD)</span><span class="value" id="burn-counter" style="color:#ff0055;">— PIDX</span></div><div class="ebank-stat"><span class="label">Dynamic APY</span><span class="value" id="ebank-apy">18.42%</span></div></div>
   </div></section>
 
+  <section class="grid-section" id="tokenomics-section">
+    <h2>📐 V2 TOKENOMICS · FIXED SUPPLY</h2>
+    <div id="tokenomics-body" class="panel" style="padding:16px; overflow-x:auto; font-family:monospace; font-size:0.8rem;">Loading model…</div>
+  </section>
   <section class="grid-section"><h2>💰 FOUR SPIRITS · LIVE FROM BASE</h2><div id="token-grid" class="token-grid"><p class="loading">SYNCING TELEMETRY...</p></div></section>
 
-  <section class="grid-section"><h2>🌱 Growth Engine &amp; Voxel Dynamics</h2><div class="engine-grid">
-    <div class="engine-card"><span class="label">Continuity</span><span class="value" id="val-continuity">1.000</span></div><div class="engine-card"><span class="label">Coherence</span><span class="value" id="val-coherence">0.9356</span></div><div class="engine-card"><span class="label">Persistence</span><span class="value" id="val-persistence">379 blocks</span></div><div class="engine-card"><span class="label">Active Voxels</span><span class="value" id="val-voxels">7</span></div><div class="engine-card"><span class="label">Energy Band</span><span class="value" id="val-energy">MID (42.8 GW)</span></div><div class="engine-card"><span class="label">Engine Status</span><span class="value success" id="val-engine">OPTIMAL</span></div>
+  <section class="grid-section"><h2>🌱 Live Chain Engine · Base Mainnet</h2><div class="engine-grid">
+    <div class="engine-card"><span class="label">Block Time</span><span class="value" id="val-continuity">— s</span></div><div class="engine-card"><span class="label">Block Regularity</span><span class="value" id="val-coherence">—</span></div><div class="engine-card"><span class="label">Blocks Seen</span><span class="value" id="val-persistence">0 blocks</span></div><div class="engine-card"><span class="label">Gas Used</span><span class="value" id="val-voxels">— gas</span></div><div class="engine-card"><span class="label">Base Fee</span><span class="value" id="val-energy">— gwei</span></div><div class="engine-card"><span class="label">Engine</span><span class="value" id="val-engine">CONNECTING</span></div>
   </div></section>
 
   <section class="grid-section split"><div class="panel"><h2>🧬 Vitruvian System States</h2><ul><li><strong>Vitruvian State:</strong> <span id="v-state">1 · 0.936 · 0.392</span></li><li><strong>Stability:</strong> <span id="v-stability">1.112</span></li><li><strong>Resonance:</strong> <span id="v-resonance">0.533</span></li><li><strong>Veil Phase:</strong> <span id="v-veil" style="color:#00ffcc;">OPEN</span></li></ul></div><div class="panel"><h2>🧠 Memory Log</h2><div id="memory-log" class="memory-terminal"></div></div></section>
@@ -209,6 +213,21 @@
         <div class="bot-metrics"><div><span class="label">PnL</span><span class="value" id="grid-pnl" style="color:#00ffcc;">+$0.00</span></div><div><span class="label">Win Rate</span><span class="value" id="grid-win">0%</span></div><div><span class="label">Trades/hr</span><span class="value" id="grid-trades">0</span></div><div><span class="label">Strategy</span><span class="value" id="grid-strategy">GRID</span></div></div>
         <button class="bot-btn" id="grid-btn" disabled style="background:#333; color:#888; border:none; width:100%; padding:8px; border-radius:6px; margin-top:12px; font-family:monospace; cursor:not-allowed;">Locked</button>
       </div>
+    </div>
+    <p style="color:var(--dim); font-size:0.72rem; margin-top:10px;">Paper-trading simulation: no order is signed or sent. PnL and win rate are synthetic.</p>
+    <div class="card" id="wallet-safety-card" style="margin-top:16px; border:1px solid #00ffcc;">
+      <h4>🛡️ Wallet Safety <span class="badge tiny" id="safety-state" style="color:#ffaa00; border-color:#ffaa00;">NO WALLET</span></h4>
+      <div class="bot-metrics" style="grid-template-columns:repeat(3,1fr);">
+        <div><span class="label">CHAIN</span><span class="value" id="safety-chain">—</span></div>
+        <div><span class="label">DELEGATION</span><span class="value" id="safety-delegation">—</span></div>
+        <div><span class="label">BOT GATE</span><span class="value" id="safety-gate">—</span></div>
+      </div>
+      <p style="color:var(--dim); font-size:0.72rem; margin-top:10px; line-height:1.5;">A 7702-delegated wallet can be drained by whoever controls its delegate. If this says DELEGATED, do not sign here. <a id="safety-revoke" href="https://revoke.cash/" target="_blank" rel="noopener noreferrer" style="color:#00ffcc; display:none;">Review approvals ↗</a></p>
+    </div>
+    <div class="card" id="qcs-card" style="margin-top:16px; border:1px solid #8247e5;">
+      <h4>⚛️ Quantum Control System <span class="badge tiny" id="qcs-state" style="color:#ffaa00; border-color:#ffaa00;">BOOTING</span></h4>
+      <div id="qcs-controls" style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px; margin-top:10px;"></div>
+      <p style="color:var(--dim); font-size:0.72rem; margin-top:10px; line-height:1.5;">Signatures: ECDSA secp256k1 is quantum-vulnerable; migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205) when wallets support it, hybrid until then. Confidentiality: the vault uses AES-256-GCM (~128-bit post-quantum). Key exchange: ECDH is vulnerable; use hybrid X25519+ML-KEM-768.</p>
     </div>
   </section>
 </main>

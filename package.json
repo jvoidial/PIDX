@@ -5,9 +5,11 @@
   "main": "index.js",
   "scripts": {
     "compile": "node scripts/compile.js",
+    "compile:v2": "node scripts/compile-v2.js",
     "deploy": "node scripts/deploy.js",
     "verify": "node scripts/verify.js",
-    "test": "node test/run.js"
+    "test": "node test/run.js",
+    "audit:prod": "npm audit --omit=dev --audit-level=high"
   },
   "keywords": [],
   "author": "",

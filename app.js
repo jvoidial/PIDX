@@ -619,10 +619,17 @@ async function connectWallet() {
     if (!walletListenersBound && typeof window.ethereum.on === "function") {
       walletListenersBound = true;
       window.ethereum.on("accountsChanged", (accs) => {
-        if (!accs || !accs.length) { connectedWallet = null; if (btn) { btn.textContent = "Connect Wallet"; btn.style.background = "var(--white)"; } if (addrEl) addrEl.textContent = ""; return; }
+        if (!accs || !accs.length) {
+          connectedWallet = null;
+          if (btn) { btn.textContent = "Connect Wallet"; btn.style.background = "var(--white)"; }
+          if (addrEl) addrEl.textContent = "";
+          updateBotGate().catch(() => {});
+          return;
+        }
         if (!isAddress(accs[0])) return;
         connectedWallet = accs[0];
         if (addrEl) { addrEl.textContent = shortAddr(connectedWallet); addrEl.title = connectedWallet; }
+        updateBotGate().catch(() => {});
       });
       window.ethereum.on("chainChanged", () => window.location.reload());
     }
@@ -662,35 +669,68 @@ function logMemory(msg, color) {
   loadMemory();
 }
 
-// ------------------------------------------------------------ simulations
-function startSimulations() {
-  let block = 53318083, time = 0;
-  setInterval(() => {
-    time += 0.1; block++;
-    if ($("live-block")) $("live-block").textContent = block.toLocaleString();
-    if ($("val-continuity")) $("val-continuity").textContent = (0.999 + Math.sin(time) * 0.001).toFixed(4);
-    if ($("val-coherence")) $("val-coherence").textContent = (0.9356 + Math.sin(time * 0.8) * 0.002).toFixed(4);
-    if ($("val-persistence")) $("val-persistence").textContent = (379 + Math.floor(time / 10)) + " blocks";
-    if ($("val-voxels")) $("val-voxels").textContent = 7 + Math.round(Math.sin(time * 0.5));
-    const coh = parseFloat($("val-coherence")?.textContent) || 0.9356;
-    const apy = 0.15 + (coh * 0.05);
+// ------------------------------------------------------------ chain engine
+// Every metric below is read from Base. No counters, no Math.sin, no random.
+let engineStartBlock = null;
+let lastBlockNum = null;
+let lastBlockAt = 0;
+let lastGasUsed = null;
+let lastBaseFeeGwei = null;
+let lastRegularity = null;
+const blockTimes = [];
+
+function startChainEngine() {
+  refreshBlockStats();
+  updateEngineMetrics();
+  setInterval(updateEngineMetrics, 1000);
+  setInterval(refreshBlockStats, 15000);
+}
+
+async function refreshBlockStats() {
+  try {
+    const b = await jsonRpc("eth_getBlockByNumber", ["latest", false], 8000);
+    if (b && b.gasUsed) lastGasUsed = parseInt(b.gasUsed, 16);
+    if (b && b.baseFeePerGas) lastBaseFeeGwei = Number(BigInt(b.baseFeePerGas)) / 1e9;
+  } catch (_) { /* keep the previous sample */ }
+}
+
+function updateEngineMetrics() {
+  const seen = (lastBlockNum != null && engineStartBlock != null) ? Math.max(0, lastBlockNum - engineStartBlock) : 0;
+  const avg = blockTimes.length ? blockTimes.reduce((a, b) => a + b, 0) / blockTimes.length : null;
+  lastRegularity = avg == null ? null : Math.max(0, Math.min(1, 1 - Math.abs(avg - 2) / 2));
+
+  if ($("val-persistence")) $("val-persistence").textContent = seen + " blocks";
+  if ($("val-continuity")) $("val-continuity").textContent = avg == null ? "— s" : avg.toFixed(2) + " s";
+  if ($("val-coherence")) $("val-coherence").textContent = lastRegularity == null ? "—" : lastRegularity.toFixed(4);
+  if ($("val-voxels")) $("val-voxels").textContent = lastGasUsed == null ? "— gas" : lastGasUsed.toLocaleString() + " gas";
+  if ($("val-energy")) $("val-energy").textContent = lastBaseFeeGwei == null ? "— gwei" : lastBaseFeeGwei.toFixed(3) + " gwei";
+
+  const age = lastBlockAt ? Date.now() - lastBlockAt : Infinity;
+  const status = age < 10000 ? "LIVE" : (age < 60000 ? "STALE" : "OFFLINE");
+  if ($("val-engine")) {
+    $("val-engine").textContent = status;
+    $("val-engine").style.color = status === "LIVE" ? "#00ffcc" : (status === "STALE" ? "#ffaa00" : "#ff5c5c");
+  }
+
+  if (lastRegularity != null) {
+    const apy = 0.15 + lastRegularity * 0.05;
     if ($("ebank-apy")) $("ebank-apy").textContent = (apy * 100).toFixed(2) + "%";
-    if ($("immunity-score")) $("immunity-score").textContent = (99.8 - (1 - coh) * 10).toFixed(2) + "%";
-  }, 1000);
-  setInterval(() => {
-    const phases = ["OPEN", "CLOSING", "VEILED"];
-    const p = phases[Math.floor(Math.random() * phases.length)];
+    if ($("immunity-score")) $("immunity-score").textContent = (99.8 - (1 - lastRegularity) * 10).toFixed(2) + "%";
+    const phase = lastRegularity >= 0.8 ? "OPEN" : (lastRegularity >= 0.5 ? "CLOSING" : "VEILED");
     const veil = $("v-veil");
-    if (veil) { veil.textContent = p; veil.style.color = p === "OPEN" ? "#00ffcc" : (p === "VEILED" ? "#ff4444" : "#ffaa00"); }
-    logMemory("Veil shifted to " + p + ".", p === "VEILED" ? "#ff4444" : "#00ffcc");
-  }, 15000);
+    if (veil && veil.textContent !== phase) {
+      veil.textContent = phase;
+      veil.style.color = phase === "OPEN" ? "#00ffcc" : (phase === "VEILED" ? "#ff4444" : "#ffaa00");
+      logMemory("Veil shifted to " + phase + ".", phase === "VEILED" ? "#ff4444" : "#00ffcc");
+    }
+  }
 }
 
 // -------------------------------------------------------------- eBank
 let ebankPrincipal = 1000.00, ebankYield = 0.0;
 function startEbankEngine() {
   setInterval(() => {
-    const coh = parseFloat($("val-coherence")?.textContent) || 0.9356;
+    const coh = lastRegularity == null ? 0.7 : lastRegularity;
     const apy = 0.15 + (coh * 0.05);
     const perSec = Math.pow(1 + apy, 1 / 31536000) - 1;
     const earned = ebankPrincipal * perSec;
@@ -897,6 +937,61 @@ const tokenHealth = new Map(); // id -> { liq:number|null, sec:{level:string,fla
 function recordHealth(id, patch) {
   const cur = tokenHealth.get(id) || { liq: null, sec: null };
   tokenHealth.set(id, Object.assign(cur, patch));
+}
+
+// --- V2 tokenomics: rendered from tokenomics.json (single source of truth).
+async function loadTokenomics() {
+  const el = $("tokenomics-body");
+  if (!el) return;
+  let m;
+  try {
+    const r = await fetchWithTimeout("tokenomics.json", LOCAL_TIMEOUT);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    m = await r.json();
+  } catch (_) {
+    el.textContent = "Tokenomics model unavailable.";
+    return;
+  }
+  if (!m || !Array.isArray(m.allocations) || !m.gate || !m.price) {
+    el.textContent = "Tokenomics model invalid.";
+    return;
+  }
+  clearEl(el);
+  const table = document.createElement("table");
+  table.style.cssText = "width:100%; border-collapse:collapse;";
+  const head = document.createElement("tr");
+  ["ALLOCATION", "%", "TOKENS", "LOCK", "T0", "VEST"].forEach(h => {
+    const th = document.createElement("th");
+    th.textContent = h;
+    th.style.cssText = "text-align:left; padding:6px; color:#8899a6; border-bottom:1px solid #223344;";
+    head.appendChild(th);
+  });
+  table.appendChild(head);
+  m.allocations.forEach(a => {
+    const tr = document.createElement("tr");
+    [
+      String(a.name || ""),
+      Number(a.percent || 0).toFixed(1),
+      Number(a.tokens || 0).toLocaleString(),
+      a.burned ? "burned" : (a.lpLockMonths ? Number(a.lpLockMonths) + "m LP" : Number(a.lockMonths || 0) + "m"),
+      Number(a.t0Percent || 0) + "%",
+      Number(a.vestMonths || 0) ? Number(a.vestMonths) + "m" : "—"
+    ].forEach(v => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      td.style.cssText = "padding:6px; border-bottom:1px solid #112233;";
+      tr.appendChild(td);
+    });
+    table.appendChild(tr);
+  });
+  el.appendChild(table);
+  const note = document.createElement("p");
+  note.style.cssText = "margin-top:10px; color:#8899a6; font-size:0.72rem; line-height:1.5;";
+  note.textContent =
+    "Fixed supply " + Number(m.totalSupply).toLocaleString() + " · no mint · no owner · no balance-changing powers. " +
+    "Gate: " + Number(m.gate.minTokens).toLocaleString() + " PIDX ≈ $" +
+    (Number(m.gate.minTokens) * Number(m.price.publicSaleUsd)).toFixed(2) + " at the reference price.";
+  el.appendChild(note);
 }
 
 async function loadTokens() {
@@ -1418,8 +1513,18 @@ function setRpcStatus(text, color) {
   if (el) { el.textContent = text; el.style.color = color; }
 }
 function setLiveBlock(n) {
+  if (!Number.isFinite(n)) return;
+  const now = Date.now();
+  if (lastBlockNum != null && n > lastBlockNum && lastBlockAt) {
+    const dt = (now - lastBlockAt) / 1000;
+    if (dt > 0 && dt < 120) { blockTimes.push(dt); if (blockTimes.length > 20) blockTimes.shift(); }
+  }
+  lastBlockNum = n;
+  lastBlockAt = now;
+  if (engineStartBlock == null) engineStartBlock = n;
   const liveBlock = $("live-block");
-  if (liveBlock && Number.isFinite(n)) liveBlock.textContent = n.toLocaleString();
+  if (liveBlock) liveBlock.textContent = n.toLocaleString();
+  updateEngineMetrics();
 }
 
 async function refreshRpcHealth() {
@@ -1496,29 +1601,163 @@ function startRpcHealth() {
 
 // --- Upgrade: token gate for the bots (requires >= 1,000 PIDX).
 let botGateUnlocked = false;
+let botGateTimer = null;
+let qcsCompromised = false;
+let lastDelegated = null;
+let lastGateBalance = null;
+
+function fmtPidx(v) {
+  return (Number(v) / 1e18).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+function setSafety(id, text, color) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = color;
+}
+async function updateWalletSafety() {
+  const revoke = $("safety-revoke");
+  if (!connectedWallet) {
+    setSafety("safety-state", "NO WALLET", "#ffaa00");
+    setSafety("safety-chain", "—", "var(--dim)");
+    setSafety("safety-delegation", "—", "var(--dim)");
+    setSafety("safety-gate", "—", "var(--dim)");
+    if (revoke) revoke.style.display = "none";
+    lastDelegated = null;
+    return;
+  }
+  if (revoke) {
+    revoke.href = "https://revoke.cash/address/" + connectedWallet + "?chainId=8453";
+    revoke.style.display = "inline";
+  }
+  let chainOk = null;
+  try {
+    const id = await window.ethereum.request({ method: "eth_chainId" });
+    chainOk = id === BASE_CHAIN_ID;
+    setSafety("safety-chain", chainOk ? "BASE" : "WRONG CHAIN (" + id + ")", chainOk ? "#00ffcc" : "#ff5c5c");
+  } catch (_) {
+    setSafety("safety-chain", "UNKNOWN", "#ffaa00");
+  }
+  let delegated = null;
+  try {
+    const code = await jsonRpc("eth_getCode", [connectedWallet, "latest"], 8000);
+    delegated = typeof code === "string" && code.toLowerCase().startsWith("0xef0100");
+    setSafety("safety-delegation", delegated ? "7702 DELEGATED" : "EOA", delegated ? "#ff5c5c" : "#00ffcc");
+  } catch (_) {
+    setSafety("safety-delegation", "UNKNOWN", "#ffaa00");
+  }
+  lastDelegated = delegated;
+  if (delegated === true) qcsCompromised = true;
+  const state = delegated ? "DANGER" : (chainOk === false ? "WRONG CHAIN" : "OK");
+  setSafety("safety-state", state, state === "OK" ? "#00ffcc" : "#ff5c5c");
+}
+
 async function updateBotGate() {
   const dcaBtn = $("dca-btn"), gridBtn = $("grid-btn");
   const dcaStatus = $("dca-status"), gridStatus = $("grid-status");
-  if (!connectedWallet) {
+  const lock = (label, color) => {
     botGateUnlocked = false;
     [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = true; b.textContent = "Locked"; b.style.background = "#333"; b.style.color = "#888"; b.style.cursor = "not-allowed"; } });
-    [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = "LOCKED"; s.style.color = "#ffaa00"; s.style.borderColor = "#ffaa00"; } });
+    [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = label; s.style.color = color; s.style.borderColor = color; } });
+  };
+  await updateWalletSafety().catch(() => {});
+  if (!connectedWallet) {
+    lastGateBalance = null;
+    lock("LOCKED", "#ffaa00");
     return;
   }
-  let bal = 0n;
+  let bal;
   try { bal = await erc20BalanceOf(PIDX_ADDR, connectedWallet); }
-  catch (e) { logMemory("Token gate: could not read PIDX balance.", "#ffaa00"); return; }
+  catch (e) {
+    lastGateBalance = null;
+    lock("UNVERIFIED", "#ff5c5c");
+    setSafety("safety-gate", "UNVERIFIED", "#ff5c5c");
+    logMemory("Token gate: could not read PIDX balance — locked.", "#ff5c5c");
+    return;
+  }
 
-  botGateUnlocked = bal >= BOT_MIN_PIDX;
+  botGateUnlocked = bal >= BOT_MIN_PIDX && !qcsCompromised;
+  lastGateBalance = bal;
   if (botGateUnlocked) {
     [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = false; b.style.background = "#00ffcc"; b.style.color = "#000"; b.style.cursor = "pointer"; } });
     updateBotsUI(); // now owns the label: PAUSED (ready) / ACTIVE (running)
+    setSafety("safety-gate", "UNLOCKED · " + fmtPidx(bal) + " PIDX", "#00ffcc");
     logMemory("Bots unlocked: wallet holds ≥ 1,000 PIDX.", "#00ffcc");
   } else {
-    [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = true; b.textContent = "Locked"; b.style.background = "#333"; b.style.color = "#888"; b.style.cursor = "not-allowed"; } });
-    [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = "LOCKED"; s.style.color = "#ffaa00"; s.style.borderColor = "#ffaa00"; } });
+    lock("LOCKED", "#ffaa00");
+    setSafety("safety-gate", "LOCKED · " + fmtPidx(bal) + " / 1,000", "#ffaa00");
     logMemory("Bots locked: need ≥ 1,000 PIDX.", "#ffaa00");
   }
+  if (botGateTimer === null) {
+    botGateTimer = setInterval(() => { if (connectedWallet) updateBotGate().catch(() => {}); }, 60000);
+  }
+}
+
+// --- Quantum Control System: continuous security invariants + enforcement.
+function qcsControls() {
+  const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  const csp = meta ? (meta.getAttribute("content") || "") : "";
+  const cspOk = /default-src\s+'none'/.test(csp) && /script-src\s+'self'/.test(csp) && !/script-src[^;]*'unsafe-inline'/.test(csp);
+  const ttOk = /require-trusted-types-for\s+'script'/.test(csp) && /trusted-types\s+\S+/.test(csp);
+  const pid = FALLBACK_TOKENS.find(t => t.id === "pidx");
+  const canonicalOk = !!pid && String(pid.address).toLowerCase() === PIDX_ADDR.toLowerCase();
+  const vaultOk = /AES-256-GCM/.test(SecurityVault.cipher) && /PBKDF2-SHA256/.test(SecurityVault.kdf) && SecurityVault.iterations >= 310000;
+  const hasProvider = typeof window.ethereum !== "undefined";
+  const guardOk = hasProvider ? EIP7702Guard.isInstalled() : null;
+  const rpcAge = lastBlockAt ? Date.now() - lastBlockAt : null;
+  const gateOk = (connectedWallet && lastGateBalance != null && !qcsCompromised)
+    ? botGateUnlocked === (lastGateBalance >= BOT_MIN_PIDX)
+    : null;
+
+  return [
+    { id: "csp", label: "CSP locked", state: cspOk ? "pass" : "fail", critical: false },
+    { id: "trusted-types", label: "Trusted Types", state: ttOk ? "pass" : "fail", critical: false },
+    { id: "guard", label: "7702 guard", state: guardOk === null ? "na" : (guardOk ? "pass" : "fail"), critical: true },
+    { id: "delegation", label: "Wallet delegation", state: lastDelegated === null ? "na" : (lastDelegated ? "fail" : "pass"), critical: true },
+    { id: "canonical", label: "Canonical token", state: canonicalOk ? "pass" : "fail", critical: false },
+    { id: "vault", label: "Vault AES-256", state: vaultOk ? "pass" : "fail", critical: false },
+    { id: "rpc", label: "RPC freshness", state: rpcAge === null ? "na" : (rpcAge < 60000 ? "pass" : "fail"), critical: false },
+    { id: "gate", label: "Token gate", state: gateOk === null ? "na" : (gateOk ? "pass" : "fail"), critical: false },
+  ];
+}
+
+function renderQCS(controls, state) {
+  const colors = { SECURE: "#00ffcc", STANDBY: "#ffaa00", DEGRADED: "#ffaa00", COMPROMISED: "#ff5c5c" };
+  const badge = $("qcs-state");
+  if (badge) { badge.textContent = state; badge.style.color = colors[state] || "#ffaa00"; badge.style.borderColor = colors[state] || "#ffaa00"; }
+  const box = $("qcs-controls");
+  if (!box) return;
+  clearEl(box);
+  controls.forEach(c => {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex; justify-content:space-between; gap:8px; font-family:monospace; font-size:0.7rem; border-bottom:1px solid #112233; padding:4px 0;";
+    const label = document.createElement("span");
+    label.textContent = c.label;
+    label.style.color = "#8899a6";
+    const value = document.createElement("span");
+    value.textContent = c.state.toUpperCase();
+    value.style.color = c.state === "pass" ? "#00ffcc" : (c.state === "fail" ? "#ff5c5c" : "#ffaa00");
+    row.appendChild(label); row.appendChild(value); box.appendChild(row);
+  });
+}
+
+function runQCS() {
+  const controls = qcsControls();
+  const compromised = controls.some(c => c.critical && c.state === "fail");
+  const failed = controls.some(c => c.state === "fail");
+  const state = compromised ? "COMPROMISED" : (failed ? "DEGRADED" : (connectedWallet ? "SECURE" : "STANDBY"));
+  const was = qcsCompromised;
+  qcsCompromised = compromised;
+  renderQCS(controls, state);
+  if (compromised && !was) logMemory("Quantum Control System: COMPROMISED — bots locked.", "#ff5c5c");
+  if (!compromised && was) logMemory("Quantum Control System: recovered.", "#00ffcc");
+  if (compromised) updateBotGate().catch(() => {});
+  return state;
+}
+
+function startQCS() {
+  runQCS();
+  setInterval(runQCS, 10000);
 }
 
 // --- Upgrade: on-chain proof of lock (bounded, RPC-fallback aware).
@@ -1638,11 +1877,13 @@ window.addEventListener("DOMContentLoaded", () => {
   $("scan-lock-btn")?.addEventListener("click", scanAndLockPositions);
   $("withdraw-lock-btn")?.addEventListener("click", withdrawPosition);
 
-  startSimulations();
+  startChainEngine();
+  startQCS();
   startEbankEngine();
   generateAutoEngram();
   loadGrids();
   loadTokens();
+  loadTokenomics();
   runSafety();
   startBotsEngine();
   startAGIBrain();
@@ -1665,6 +1906,11 @@ window.PIDX_APP = {
   jsonRpc: jsonRpc,
   erc20BalanceOf: erc20BalanceOf,
   updateBotGate: updateBotGate,
+  updateWalletSafety: updateWalletSafety,
+  setLiveBlock: setLiveBlock,
+  updateEngineMetrics: updateEngineMetrics,
+  runQCS: runQCS,
+  qcsControls: qcsControls,
   fetchLockedPositions: fetchLockedPositions,
   refreshBurnCounter: refreshBurnCounter,
   refreshRpcHealth: refreshRpcHealth,

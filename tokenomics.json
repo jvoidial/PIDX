@@ -1,0 +1,75 @@
+{
+  "version": 2,
+  "symbol": "PIDX",
+  "name": "Pennies Index",
+  "decimals": 18,
+  "totalSupply": "1000000000",
+  "mintable": false,
+  "ownerPowers": false,
+  "gate": {
+    "minTokens": "1000"
+  },
+  "price": {
+    "publicSaleUsd": "0.005",
+    "liquidityUsd": "500000"
+  },
+  "allocations": [
+    {
+      "name": "Liquidity",
+      "percent": 40,
+      "tokens": "400000000",
+      "lockMonths": 0,
+      "lpLockMonths": 24,
+      "t0Percent": 100,
+      "vestMonths": 0
+    },
+    {
+      "name": "Community and airdrop",
+      "percent": 20,
+      "tokens": "200000000",
+      "lockMonths": 0,
+      "t0Percent": 10,
+      "vestMonths": 12
+    },
+    {
+      "name": "Ecosystem treasury",
+      "percent": 15,
+      "tokens": "150000000",
+      "lockMonths": 6,
+      "t0Percent": 0,
+      "vestMonths": 36
+    },
+    {
+      "name": "Team",
+      "percent": 10,
+      "tokens": "100000000",
+      "lockMonths": 12,
+      "t0Percent": 0,
+      "vestMonths": 24
+    },
+    {
+      "name": "Public sale",
+      "percent": 10,
+      "tokens": "100000000",
+      "lockMonths": 0,
+      "t0Percent": 25,
+      "vestMonths": 6
+    },
+    {
+      "name": "Burn reserve",
+      "percent": 5,
+      "tokens": "50000000",
+      "lockMonths": 0,
+      "t0Percent": 100,
+      "vestMonths": 0,
+      "burned": true
+    }
+  ],
+  "notes": [
+    "Fixed supply: 1,000,000,000 PIDX minted once at deployment. No mint function, no owner, no balance-changing powers.",
+    "44.5% of supply is liquid at launch so the 1,000 PIDX gate is reachable by ordinary users.",
+    "5% is burned at launch instead of 99.9994%, which left the current token with ~5,631 circulating.",
+    "Liquidity is locked for 24 months; team has a 12-month cliff and 24-month linear vest.",
+    "Parameters live in this file only; scripts/tokenomics.js and test/tokenomics.test.js enforce them."
+  ]
+}
