@@ -22,7 +22,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.dexscreener.com https://api.geckoterminal.com https://api.gopluslabs.io https://mainnet.base.org https://base-rpc.publicnode.com wss://mainnet.base.org; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; trusted-types dompurify; require-trusted-types-for 'script'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>✧ THE COSMIC SCRIBE ✧</title>
-<link rel="stylesheet" href="style.css?v=100130">
+<link rel="stylesheet" href="style.css?v=100141">
 <!--
   Third-party libraries are pinned by version AND by Subresource Integrity (SRI), so a
   compromised CDN response is refused by the browser instead of running in your origin.
@@ -63,22 +63,26 @@
       vault setVault()                     reverts "vault already set" (one-shot, permanent)
       vault owner()                        = 0x3212D08f2ad637918bd90932829159874E39bE4c (EIP-7702 delegated EOA)
       token owner()                        reverts — no owner()/renounceOwnership() exists
-      treasury 0x6f5c5B21…                 holds ~100% of SGUIDE and VDOO, 84.31% of PENNIES, 0 PIDX
-      burn 0x…dEaD                         holds 999,994,369.13 PIDX (99.9994% of supply)
+      treasury 0x6f5c5B21…                 holds ~100% of SGUIDE and VDOO, 84.31% of PENNIES, 0 V1 PIDX; 99.9997% of V2
+      burn 0x…dEaD                         holds 999,994,369.13 V1 PIDX (99.9994% of V1 supply)
       duplicate 0xa36E026F…                same name/symbol/supply; not the ecosystem token
       PIDXLocker position count is read live; liquidity was 0 at verification
-    Do NOT remove this banner until a non-mintable V2 migration is complete.
+    Keep this V1 history and the V2 LP risk visible.
+    V2 is live at 0x172B97517c42f9491f6100333b9ea2e42a6D3181 (fixed 1e9, no mint/burn/owner).
+    V2 concentration: treasury 0x6f5c5B21… holds ~99.9997%; LP pair 0x35f5f94F… holds ~386 PIDX
+    and ~0.00027 WETH, unlocked. The table in the tokenomics panel is a proposal, not the on-chain allocation.
   -->
   <section class="grid-section" id="disclosure-section" role="alert" aria-label="Honest token disclosure">
     <div style="background:linear-gradient(135deg,rgba(255,0,51,0.20) 0%,rgba(0,0,0,0.95) 100%);border:2px solid #ff0033;border-radius:12px;padding:18px 20px;box-shadow:0 0 25px rgba(255,0,51,0.35);">
       <h2 style="border-left-color:#ff0033;color:#ff5c5c;margin-bottom:12px;letter-spacing:2px;">⚠️ HONEST DISCLOSURE · READ BEFORE BUYING</h2>
       <ul style="list-style:none;font-family:monospace;font-size:0.78rem;color:#e7e9ea;line-height:1.75;">
-        <li style="margin-bottom:9px;">🚨 <strong style="color:#ff5c5c;">The PIDX token contract retains owner mint &amp; burn powers.</strong> GoPlus reports <code>is_mintable: 1</code> and <code>owner_change_balance: 1</code>: the vault can mint unlimited new PIDX (no supply cap) and can burn any holder's balance.</li>
+        <li style="margin-bottom:9px;">🚨 <strong style="color:#ff5c5c;">The V1 PIDX contract retains owner mint &amp; burn powers.</strong> GoPlus reports <code>is_mintable: 1</code> and <code>owner_change_balance: 1</code>: the vault can mint unlimited new V1 PIDX (no supply cap) and can burn any holder's balance. This is why V2 exists.</li>
         <li style="margin-bottom:9px;">🔒 Those powers are gated to the vault contract <span data-address="0xfAcb5905E1E592D69a2AE0aFf6F82330c07e4312" style="color:#ffaa00;word-break:break-all;">0xfAcb5905E1E592D69a2AE0aFf6F82330c07e4312</span>, whose <code>setVault()</code> is one-shot — it now reverts <code>"vault already set"</code> and can never be redirected.</li>
-        <li style="margin-bottom:9px;">🧊 The contract is <strong>immutable</strong>. There is no <code>owner()</code> and no <code>renounceOwnership()</code>, so this <em>cannot</em> be patched in place. A <strong>V2 non-mintable token migration is being planned</strong> to resolve it.</li>
+        <li style="margin-bottom:9px;">🧊 The V1 contract is <strong>immutable</strong>. There is no <code>owner()</code> and no <code>renounceOwnership()</code>, so it <em>cannot</em> be patched in place. <strong style="color:#00ffcc;">V2 is live</strong> at <span data-address="0x172B97517c42f9491f6100333b9ea2e42a6D3181" style="color:#00ffcc;word-break:break-all;">0x172B97517c42f9491f6100333b9ea2e42a6D3181</span>: fixed 1,000,000,000 supply, no mint, no burn, no owner, source verified on BaseScan. V1 is kept here as history and is no longer the app's primary token.</li>
         <li style="margin-bottom:9px;">💧 Locked liquidity locker (Uniswap V3): <span data-address="0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD" style="color:#00ffcc;word-break:break-all;">0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD</span> — position count is read live in the card above; liquidity is currently <strong>0</strong>.</li>
-        <li style="margin-bottom:9px;">🔥 <strong>PIDX is almost entirely burned:</strong> 999,994,369.13 of 1,000,000,000 PIDX (99.9994%) sits at the burn address <span data-address="0x000000000000000000000000000000000000dEaD" style="color:#ff5c5c;word-break:break-all;">0x…dEaD</span>; circulating supply is ~5,631. The treasury holds 0 PIDX.</li>
-        <li style="margin-bottom:9px;">⚠️ <strong>Only one PIDX contract is canonical:</strong> <span data-address="0x95c7e2d53f4b615a50d4468dfd5aff850dc17f0c" style="color:#00ffcc;word-break:break-all;">0x95c7…7f0c</span>. A second contract <span data-address="0xa36E026FC453880537e10d21fC139439bD2702fc" style="color:#ffaa00;word-break:break-all;">0xa36E…02fc</span> reports the same name, symbol, and supply and is <strong>not</strong> the ecosystem token.</li>
+        <li style="margin-bottom:9px;">🔥 <strong>V1 PIDX is almost entirely burned:</strong> 999,994,369.13 of 1,000,000,000 V1 PIDX (99.9994%) sits at the burn address <span data-address="0x000000000000000000000000000000000000dEaD" style="color:#ff5c5c;word-break:break-all;">0x…dEaD</span>; V1 circulating supply is ~5,631. The treasury holds 0 V1 PIDX.</li>
+        <li style="margin-bottom:9px;">⚠️ <strong>Canonical PIDX is V2:</strong> <span data-address="0x172B97517c42f9491f6100333b9ea2e42a6D3181" style="color:#00ffcc;word-break:break-all;">0x172B…3181</span>. V1 <span data-address="0x95c7e2d53f4b615a50d4468dfd5aff850dc17f0c" style="color:#ffaa00;word-break:break-all;">0x95c7…7f0c</span> is the compromised historical token. A third contract <span data-address="0xa36E026FC453880537e10d21fC139439bD2702fc" style="color:#ffaa00;word-break:break-all;">0xa36E…02fc</span> reports the same name and supply and is <strong>not</strong> the ecosystem token.</li>
+        <li style="margin-bottom:9px;">💧 <strong style="color:#ffaa00;">V2 liquidity is minimal and unlocked.</strong> The V2/WETH pair <span data-address="0x35f5f94F095202380bcCfcd9321fA40f5E5F8720" style="color:#ffaa00;word-break:break-all;">0x35f5…8720</span> holds ≈386 PIDX and ≈0.00027 WETH; the treasury holds ≈99.9997% of V2 and the LP is not locked. A real trade will fail or slip almost completely.</li>
         <li style="margin-bottom:9px;">🐋 <strong>Concentration risk:</strong> treasury <span data-address="0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C" style="color:#ffaa00;word-break:break-all;">0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C</span> holds ~100% of SGUIDE and VDOO and 84.31% of PENNIES.</li>
         <li>🧪 <strong>This dashboard shows real, unfiltered data — including the bad parts.</strong> Do not buy more than you can afford to lose.</li>
       </ul>
@@ -178,11 +182,12 @@
 
   <section class="grid-section"><h2>🏦 Digital eBank · Auto-Immune Vault</h2><div class="ebank-container">
     <div class="ebank-header"><div><h3 style="color:var(--white);font-size:1.2rem;margin-bottom:5px;">SPIRIT eBANK (PIDX)</h3><span class="badge tiny" style="background:rgba(0,255,204,0.1);color:#00ffcc;border:1px solid #00ffcc;">AUTO-COMPOUNDING ACTIVE</span></div><div class="immunity-shield"><span style="font-size:0.75rem;color:var(--dim);">Auto-Immune Shield</span><span id="immunity-score" style="font-family:monospace;font-size:1.2rem;color:#00ffcc;font-weight:bold;">99.80%</span></div></div>
-    <div class="ebank-grid"><div class="ebank-stat"><span class="label">Simulated Principal</span><span class="value" id="ebank-principal">1,000.0000 PIDX</span></div><div class="ebank-stat"><span class="label">Simulated Yield (Auto)</span><span class="value" id="ebank-yield" style="color:#00ffcc;">+ 0.00000000 PIDX</span></div><div class="ebank-stat"><span class="label">Burn Address Balance (Live · 0x000…dEaD)</span><span class="value" id="burn-counter" style="color:#ff0055;">— PIDX</span></div><div class="ebank-stat"><span class="label">Dynamic APY</span><span class="value" id="ebank-apy">18.42%</span></div></div>
+    <div class="ebank-grid"><div class="ebank-stat"><span class="label">Simulated Principal</span><span class="value" id="ebank-principal">1,000.0000 PIDX</span></div><div class="ebank-stat"><span class="label">Simulated Yield (Auto)</span><span class="value" id="ebank-yield" style="color:#00ffcc;">+ 0.00000000 PIDX</span></div><div class="ebank-stat"><span class="label">Dead-address balance (Live · V2 · not a burn)</span><span class="value" id="burn-counter" style="color:#ff0055;">— PIDX</span></div><div class="ebank-stat"><span class="label">Dynamic APY</span><span class="value" id="ebank-apy">18.42%</span></div></div>
   </div></section>
 
   <section class="grid-section" id="tokenomics-section">
-    <h2>📐 V2 TOKENOMICS · FIXED SUPPLY</h2>
+    <h2>📐 V2 TOKENOMICS · DEPLOYED · 1B FIXED</h2>
+    <p style="color:#8899a6; font-size:0.74rem; margin:-4px 0 10px; line-height:1.6;">Deployed: <span data-address="0x172B97517c42f9491f6100333b9ea2e42a6D3181" style="color:#00ffcc;word-break:break-all;">0x172B…3181</span> · no mint, no burn, no owner · LP unlocked and thin. The table below is a proposed distribution, not the on-chain allocation.</p>
     <div id="tokenomics-body" class="panel" style="padding:16px; overflow-x:auto; font-family:monospace; font-size:0.8rem;">Loading model…</div>
   </section>
   <section class="grid-section"><h2>💰 FOUR SPIRITS · LIVE FROM BASE</h2><div id="token-grid" class="token-grid"><p class="loading">SYNCING TELEMETRY...</p></div></section>
@@ -232,6 +237,6 @@
   </section>
 </main>
 <footer><p>✧ SPIRIT GUIDE · GENERATION 10 · MEMORY ✧</p></footer>
-<script src="app.js?v=100130"></script>
+<script src="app.js?v=100141"></script>
 </body>
 </html>

@@ -72,6 +72,12 @@ function validate(m) {
 
   if (m.mintable !== false) errors.push("mintable must be false");
   if (m.ownerPowers !== false) errors.push("ownerPowers must be false");
+  if (m.deployed) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(m.deployed.address))) errors.push("deployed.address is not an address");
+    if (Number(m.deployed.supply) !== total) errors.push("deployed.supply " + m.deployed.supply + " != " + total);
+    if (m.deployed.mintable !== false) errors.push("deployed.mintable must be false");
+    if (m.deployed.burnable !== false) errors.push("deployed.burnable must be false");
+  }
   return errors;
 }
 
