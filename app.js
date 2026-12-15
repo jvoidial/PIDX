@@ -97,12 +97,13 @@ const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 function isAddress(v) { return typeof v === "string" && ADDRESS_RE.test(v); }
 function shortAddr(v) { return isAddress(v) ? v.slice(0, 6) + "..." + v.slice(-4) : "—"; }
 
-// Allow only http(s) URLs whose host is on the list. Everything else (data:,
-// javascript:, blob:, protocol-relative //evil, unknown hosts) becomes "#".
+// Allow only HTTPS URLs whose host is on the list. Everything else (data:,
+// http: downgrade, javascript:, blob:, protocol-relative //evil, unknown hosts)
+// becomes "#".
 function safeUrl(raw, allowedHosts) {
   try {
     const u = new URL(String(raw), window.location.href);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return "#";
+    if (u.protocol !== "https:") return "#";
     const host = u.hostname.toLowerCase();
     if (!allowedHosts.some(h => host === h || host.endsWith("." + h))) return "#";
     return u.href;
@@ -133,6 +134,152 @@ function secureRandomHex(byteCount) {
   throw new Error("secure random source unavailable");
 }
 function setSafeText(el, value) { if (el) el.textContent = sanitizeHtml(value); }
+
+// Clear a node without touching innerHTML. Trusted Types (enforced by the CSP)
+// rejects any innerHTML write, including "", so DOM APIs are the only safe path.
+function clearEl(el) {
+  if (!el) return;
+  if (typeof el.replaceChildren === "function") el.replaceChildren();
+  else el.textContent = "";
+}
+
+// ------------------------------------------------------- SecurityVault
+/* At-rest protection for anything a user explicitly chooses to keep locally.
+ *
+ * The symmetric layer is the part that survives a quantum adversary: AES-256
+ * keeps ~128-bit security under Grover's algorithm, and PBKDF2-HMAC-SHA-256 is
+ * only quadratically weakened, so a high-entropy passphrase still costs an
+ * attacker the same order of work.
+ *
+ * There is deliberately NO asymmetric layer. Browser WebCrypto ships no
+ * ML-KEM / ML-DSA, so claiming "quantum key exchange" would be dishonest. The
+ * envelope carries `v` and `cipher` fields so a hybrid KEM can be added later
+ * without breaking existing blobs.
+ *
+ * Envelope: { v, kdf, iter, cipher, salt, iv, ct } — all binary fields base64.
+ */
+const SecurityVault = (function () {
+  const VERSION = 1;
+  const KDF = "PBKDF2-SHA256";
+  const CIPHER = "AES-256-GCM";
+  const ITERATIONS = 600000;
+  const MIN_ITERATIONS = 100000;   // reject attacker-downgraded work factors
+  const MAX_ITERATIONS = 2000000;  // reject a tampered `iter` that would freeze the tab
+  const SALT_BYTES = 16;
+  const IV_BYTES = 12;
+  const AAD = "PIDX|vault|v1";     // binds ciphertext to this exact context
+
+  function webcrypto() {
+    const c = globalThis.crypto;
+    if (!c || !c.subtle || typeof c.getRandomValues !== "function") {
+      throw new Error("WebCrypto unavailable");
+    }
+    return c;
+  }
+
+  function utf8Encode(str) {
+    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(str);
+    const out = [];
+    for (let i = 0; i < str.length; i++) {
+      let cp = str.charCodeAt(i);
+      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
+        const lo = str.charCodeAt(++i);
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+      }
+      if (cp < 0x80) out.push(cp);
+      else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 63));
+      else if (cp < 0x10000) out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      else out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+    }
+    return new Uint8Array(out);
+  }
+
+  function utf8Decode(bytes) {
+    if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(bytes);
+    let out = "", i = 0;
+    while (i < bytes.length) {
+      const b = bytes[i++];
+      let cp;
+      if (b < 0x80) cp = b;
+      else if (b < 0xe0) cp = ((b & 31) << 6) | (bytes[i++] & 63);
+      else if (b < 0xf0) cp = ((b & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+      else cp = ((b & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+      if (cp > 0xffff) {
+        cp -= 0x10000;
+        out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 1023));
+      } else out += String.fromCharCode(cp);
+    }
+    return out;
+  }
+
+  function toB64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function fromB64(str) {
+    const bin = atob(String(str));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function deriveKey(passphrase, salt, iterations) {
+    const c = webcrypto();
+    if (typeof passphrase !== "string" || passphrase.length < 12) {
+      throw new Error("passphrase must be at least 12 characters");
+    }
+    const base = await c.subtle.importKey("raw", utf8Encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+    return c.subtle.deriveKey(
+      { name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-256" },
+      base,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  async function seal(obj, passphrase) {
+    const c = webcrypto();
+    const salt = new Uint8Array(SALT_BYTES);
+    const iv = new Uint8Array(IV_BYTES);
+    c.getRandomValues(salt);
+    c.getRandomValues(iv);
+    const key = await deriveKey(passphrase, salt, ITERATIONS);
+    const ct = await c.subtle.encrypt(
+      { name: "AES-GCM", iv: iv, additionalData: utf8Encode(AAD), tagLength: 128 },
+      key,
+      utf8Encode(JSON.stringify(obj))
+    );
+    return {
+      v: VERSION, kdf: KDF, iter: ITERATIONS, cipher: CIPHER,
+      salt: toB64(salt), iv: toB64(iv), ct: toB64(new Uint8Array(ct))
+    };
+  }
+
+  async function open(envelope, passphrase) {
+    const c = webcrypto();
+    if (!envelope || typeof envelope !== "object") throw new Error("invalid vault envelope");
+    if (envelope.v !== VERSION) throw new Error("unsupported vault version");
+    if (envelope.kdf !== KDF || envelope.cipher !== CIPHER) throw new Error("unsupported vault algorithm");
+    const iter = Number(envelope.iter);
+    if (!Number.isInteger(iter) || iter < MIN_ITERATIONS || iter > MAX_ITERATIONS) {
+      throw new Error("refusing unsafe KDF work factor");
+    }
+    const salt = fromB64(envelope.salt);
+    const iv = fromB64(envelope.iv);
+    if (salt.length !== SALT_BYTES || iv.length !== IV_BYTES) throw new Error("corrupt vault envelope");
+    const key = await deriveKey(passphrase, salt, iter);
+    const pt = await c.subtle.decrypt(
+      { name: "AES-GCM", iv: iv, additionalData: utf8Encode(AAD), tagLength: 128 },
+      key,
+      fromB64(envelope.ct)
+    );
+    return JSON.parse(utf8Decode(new Uint8Array(pt)));
+  }
+
+  return { seal: seal, open: open, version: VERSION, cipher: CIPHER, kdf: KDF, iterations: ITERATIONS };
+})();
 
 // fetch() with a hard deadline. Rejects with AbortError on timeout so callers
 // can render a timeout state instead of hanging forever.
@@ -215,27 +362,57 @@ async function geckoTokenReserve(tokenAddress) {
 }
 
 // ------------------------------------------------------- EIP-7702 guard
-/* The 2024/2025 "7702 drainer" class works by getting a wallet to sign either
- * (a) a raw eth_sign hash, (b) a transaction carrying an `authorizationList`
- * (the EIP-7702 delegation tuple), or (c) an arbitrary eth_signTransaction.
- * Once delegated, the attacker's contract owns the account. This guard sits in
- * front of window.ethereum and refuses all three, before any wallet popup. */
+/* Drainer classes this guard is built against:
+ *   (a) raw eth_sign / personal_sign over an opaque hash,
+ *   (b) a transaction carrying an `authorizationList` (the EIP-7702 delegation
+ *       tuple) that hands the account to an attacker contract,
+ *   (c) an arbitrary eth_signTransaction,
+ *   (d) eth_signTypedData* — the Permit / Permit2 / Seaport family, which is the
+ *       most common way a signature alone can move tokens without a tx,
+ *   (e) EIP-7715 permission grants that delegate spending rights.
+ * This dApp needs none of them, so all are refused before a wallet popup.
+ *
+ * The guard patches every injected provider it can see (window.ethereum,
+ * window.ethereum.providers, and EIP-6963 announcements) and re-patches on
+ * late injection, because a single-provider hook is trivially bypassed. */
 // NOTE: stored lowercase because inspect() lowercases the incoming method
 // before matching. Mixed-case entries here would silently fail to match.
 const BLOCKED_METHODS = new Set([
   "eth_sign",
   "eth_signtransaction",
   "personal_sign",
-  "eth_sendtransactionwithauthorizationlist"
+  "eth_sendtransactionwithauthorizationlist",
+  "eth_signtypeddata",
+  "eth_signtypeddata_v1",
+  "eth_signtypeddata_v2",
+  "eth_signtypeddata_v3",
+  "eth_signtypeddata_v4",
+  "eth_signtypeddata_v5",
+  "wallet_sign",
+  "wallet_grantpermissions"
 ]);
 const DANGEROUS_KEYS = new Set([
   "authorizationlist", "authorization_list", "authorizations", "eip7702authorization"
 ]);
+// Defence in depth: if a wallet exposes a renamed typed-data signer, the shape
+// of a permit/delegation payload is still refused.
+const DANGEROUS_TYPES = [
+  "permit", "permitsingle", "permitbatch", "permittransferfrom",
+  "permitbatchtransferfrom", "permitwitnessTransferfrom".toLowerCase(),
+  "ordercomponents", "delegation", "setcodeauthorization"
+];
+// Only signing / permission methods get the typed-data shape scan; read-only
+// eth_call payloads must never be blocked by a stray substring.
+const SIGNING_METHOD_RE = /^(eth_sign|personal_|wallet_sign|wallet_grant|wallet_sendcalls|eth_sendtransaction)/;
 
 const EIP7702Guard = (function () {
   let installed = false;
   let violations = 0;
   let target = null;
+  let slotGuarded = false;
+  let announcementsBound = false;
+  const patchedProviders = new WeakSet();
+  const seenProviders = [];
 
   function deepHasAuthorization(obj, depth) {
     if (!obj || typeof obj !== "object" || (depth || 0) > 4) return false;
@@ -246,15 +423,26 @@ const EIP7702Guard = (function () {
     return false;
   }
 
+  function looksLikeDangerousTypedData(params) {
+    let blob;
+    try { blob = JSON.stringify(params); } catch (_) { return false; }
+    if (!blob) return false;
+    const lower = blob.toLowerCase();
+    return DANGEROUS_TYPES.some((t) => lower.includes(t));
+  }
+
   function blockedMessage(reason) {
     return "Blocked by the EIP-7702 Signature Guard: " + reason +
-      ". This dApp never requests eth_sign, eth_signTransaction or 7702 delegations.";
+      ". This dApp never requests eth_sign, eth_signTransaction, typed-data permits or 7702 delegations.";
   }
 
   function inspect(method, params) {
     const m = String(method || "").toLowerCase();
     if (BLOCKED_METHODS.has(m)) return blockedMessage("method '" + method + "' is never allowed");
     if (deepHasAuthorization(params)) return blockedMessage("payload contains an authorizationList");
+    if (SIGNING_METHOD_RE.test(m) && looksLikeDangerousTypedData(params)) {
+      return blockedMessage("payload asks for a permit/delegation signature");
+    }
     return null;
   }
 
@@ -271,11 +459,18 @@ const EIP7702Guard = (function () {
   function request(payload) {
     const reason = inspect(payload && payload.method, payload && payload.params);
     if (reason) { noteViolation(reason); return Promise.reject(new Error(reason)); }
-    return target.request(payload);
+    const provider = target || window.ethereum;
+    if (!provider || typeof provider.request !== "function") {
+      return Promise.reject(new Error("No EIP-1193 provider available"));
+    }
+    return provider.request(payload);
   }
 
-  function patch(provider) {
-    target = provider;
+  function patchProvider(provider) {
+    if (!provider || typeof provider.request !== "function") return false;
+    if (patchedProviders.has(provider)) return true;
+    if (!target) target = provider;
+
     const origRequest = provider.request.bind(provider);
     const origSend = typeof provider.send === "function" ? provider.send.bind(provider) : null;
     const origSendAsync = typeof provider.sendAsync === "function" ? provider.sendAsync.bind(provider) : null;
@@ -301,7 +496,65 @@ const EIP7702Guard = (function () {
         return origSendAsync(payload, cb);
       };
     }
+    patchedProviders.add(provider);
+    seenProviders.push(provider);
     return true;
+  }
+
+  function collectProviders() {
+    const out = [];
+    const eth = window.ethereum;
+    if (eth) {
+      out.push(eth);
+      if (Array.isArray(eth.providers)) out.push.apply(out, eth.providers);
+    }
+    return out;
+  }
+
+  function patchAllProviders() {
+    let any = false;
+    for (const p of collectProviders()) {
+      try { if (patchProvider(p)) any = true; } catch (_) {}
+    }
+    return any;
+  }
+
+  // A provider injected after boot (or swapped in by another extension) must be
+  // patched too. Wrapping the window.ethereum slot catches the assignment.
+  function guardEthereumSlot() {
+    if (slotGuarded) return true;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(window, "ethereum");
+      if (desc && desc.configurable === false) return false;
+      let current = window.ethereum;
+      Object.defineProperty(window, "ethereum", {
+        configurable: true,
+        enumerable: true,
+        get: function () { return current; },
+        set: function (value) {
+          current = value;
+          try {
+            if (patchProvider(value)) { installed = true; updateStatus("active", true); }
+          } catch (_) {}
+        }
+      });
+      slotGuarded = true;
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function bindAnnouncements() {
+    if (announcementsBound) return;
+    announcementsBound = true;
+    try {
+      window.addEventListener("eip6963:announceProvider", function (ev) {
+        try {
+          const provider = ev && ev.detail && ev.detail.provider;
+          if (provider && patchProvider(provider)) { installed = true; updateStatus("active", true); }
+        } catch (_) {}
+      });
+    } catch (_) {}
+    try { window.dispatchEvent(new Event("eip6963:requestProvider")); } catch (_) {}
   }
 
   function updateStatus(label, ok) {
@@ -312,15 +565,12 @@ const EIP7702Guard = (function () {
   }
 
   function install() {
-    const eth = window.ethereum;
-    if (!eth || typeof eth.request !== "function") { updateStatus("no injected wallet", false); return false; }
-    if (installed) return true;
-    try {
-      const ok = patch(eth);
-      installed = ok;
-      updateStatus("active", true);
-      return ok;
-    } catch (e) { console.error("EIP7702Guard install failed", e); updateStatus("install failed", false); return false; }
+    const any = patchAllProviders();
+    guardEthereumSlot();
+    bindAnnouncements();
+    if (any) installed = true;
+    updateStatus(installed ? "active" : "no injected wallet", installed);
+    return installed;
   }
 
   return {
@@ -328,7 +578,8 @@ const EIP7702Guard = (function () {
     inspect: inspect,
     request: request,
     isInstalled: function () { return installed; },
-    violations: function () { return violations; }
+    violations: function () { return violations; },
+    patchedCount: function () { return seenProviders.length; }
   };
 })();
 window.EIP7702Guard = EIP7702Guard;
@@ -343,6 +594,7 @@ async function connectWallet() {
   try {
     const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
     if (!accounts || !accounts.length) return;
+    if (!isAddress(accounts[0])) { alert("Wallet returned a malformed account address."); return; }
     connectedWallet = accounts[0];
 
     const chainId = await window.ethereum.request({ method: "eth_chainId" });
@@ -368,6 +620,7 @@ async function connectWallet() {
       walletListenersBound = true;
       window.ethereum.on("accountsChanged", (accs) => {
         if (!accs || !accs.length) { connectedWallet = null; if (btn) { btn.textContent = "Connect Wallet"; btn.style.background = "var(--white)"; } if (addrEl) addrEl.textContent = ""; return; }
+        if (!isAddress(accs[0])) return;
         connectedWallet = accs[0];
         if (addrEl) { addrEl.textContent = shortAddr(connectedWallet); addrEl.title = connectedWallet; }
       });
@@ -384,8 +637,14 @@ function loadMemory() {
   const log = $("memory-log"); if (!log) return;
   let mem = [];
   try { mem = JSON.parse(localStorage.getItem("vitruvian_memory")) || []; } catch (_) { mem = []; }
-  log.innerHTML = "";
-  if (!mem.length) { log.innerHTML = '<div style="color:var(--dim);">[SYSTEM INIT] Memory bank loaded...</div>'; return; }
+  clearEl(log);
+  if (!mem.length) {
+    const d = document.createElement("div");
+    d.style.color = "var(--dim)";
+    d.textContent = "[SYSTEM INIT] Memory bank loaded...";
+    log.appendChild(d);
+    return;
+  }
   mem.forEach(e => {
     const d = document.createElement("div");
     d.style.color = e.color || "var(--text)";
@@ -503,9 +762,19 @@ function startResonanceTimer(startTime) {
   }, 1000);
 }
 function initiateResonance() {
-  const humanId = $("resonance-human-id")?.value.trim();
-  if (!humanId) { alert("Please enter a Human Identity Code."); return; }
+  const inputEl = $("resonance-human-id");
+  const humanId = inputEl ? String(inputEl.value || "").trim() : "";
+  if (!humanId) { alert("Please enter an identity salt (any phrase)."); return; }
   if (typeof ethers === "undefined") { alert("Crypto library not loaded yet. Please retry."); return; }
+
+  const rememberEl = $("resonance-remember");
+  const passEl = $("resonance-passphrase");
+  const remember = !!(rememberEl && rememberEl.checked);
+  const passphrase = passEl ? String(passEl.value || "") : "";
+  if (remember && passphrase.length < 12) {
+    alert("Use a passphrase of at least 12 characters to encrypt the saved identity.");
+    return;
+  }
 
   let walletSeed = connectedWallet, isGuest = false;
   if (!walletSeed) {
@@ -522,7 +791,7 @@ function initiateResonance() {
   const btn = $("resonance-initiate-btn");
   if (btn) { btn.textContent = "CALIBRATING..."; btn.style.background = "#ffaa00"; }
 
-  setTimeout(() => {
+  setTimeout(async () => {
     try {
       const hash = ethers.keccak256(ethers.toUtf8Bytes(walletSeed + "|" + humanId + "|RESONANCE"));
       const freq = (2400 + ((parseInt(hash.substring(6, 10), 16) % 5000) / 5000) * 1500).toFixed(3);
@@ -534,13 +803,84 @@ function initiateResonance() {
       playResonanceSound();
       const startTime = Date.now(); startResonanceTimer(startTime);
       if (btn) { btn.textContent = "IMMORTALITY ACTIVE"; btn.style.background = "#333"; btn.style.color = "#00ffcc"; btn.disabled = true; }
-      const input = $("resonance-human-id"); if (input) input.disabled = true;
       logMemory("Resonance Bound (" + (isGuest ? "Guest" : "Wallet") + "). Band: " + band + ". Freq: " + freq + " MHz.", "#00ffcc");
-      try { localStorage.setItem("ebank_resonance_data", JSON.stringify({ humanId: humanId, freq: freq, band: band, startTime: startTime, isGuest: isGuest })); } catch (_) {}
+
+      // The identity is NEVER written in plaintext. By default it stays in memory
+      // for the life of the tab. Only an explicit opt-in persists it, sealed with
+      // AES-256-GCM under the user's passphrase.
+      try {
+        if (remember) {
+          const sealed = await SecurityVault.seal(
+            { humanId: humanId, freq: freq, band: band, startTime: startTime, isGuest: isGuest },
+            passphrase
+          );
+          localStorage.setItem("pidx_identity_vault", JSON.stringify(sealed));
+        } else {
+          localStorage.removeItem("pidx_identity_vault");
+        }
+        localStorage.setItem("ebank_resonance_data", JSON.stringify({
+          v: 2, freq: freq, band: band, startTime: startTime, isGuest: isGuest
+        }));
+      } catch (_) { /* storage full or private mode: the identity stays in memory */ }
+
+      // Drop the identity from the DOM once it has been consumed.
+      if (inputEl) { inputEl.value = ""; inputEl.disabled = true; inputEl.placeholder = "held in memory only"; }
+      if (passEl) passEl.value = "";
     } catch (_) {
       if (btn) { btn.textContent = "ERROR"; btn.style.background = "#ff4444"; }
     }
   }, 1500);
+}
+
+// Rebuild the resonance card from a stored record (plaintext non-PII record or
+// a decrypted identity vault). Never repopulates the identity input.
+function applyResonanceRecord(data) {
+  if (!data) return;
+  if ($("resonance-freq")) $("resonance-freq").textContent = data.freq + " MHz";
+  if ($("resonance-band")) { $("resonance-band").textContent = data.band; $("resonance-band").style.color = "#00ffcc"; }
+  if ($("resonance-soul-status")) { $("resonance-soul-status").textContent = data.isGuest ? "IMMORTAL (GUEST)" : "IMMORTAL"; $("resonance-soul-status").style.color = "#00ffcc"; }
+  if ($("resonance-status")) { $("resonance-status").textContent = "PROTOCOL ACTIVE"; $("resonance-status").style.color = "#00ffcc"; }
+  const btn = $("resonance-initiate-btn"); if (btn) { btn.textContent = "IMMORTALITY ACTIVE"; btn.style.background = "#333"; btn.style.color = "#00ffcc"; btn.disabled = true; }
+  const input = $("resonance-human-id"); if (input) { input.value = ""; input.disabled = true; input.placeholder = "held in memory only"; }
+  if (data.startTime) startResonanceTimer(data.startTime);
+}
+
+async function unlockIdentity() {
+  const passEl = $("resonance-passphrase");
+  const status = $("resonance-status");
+  const passphrase = passEl ? String(passEl.value || "") : "";
+  if (passphrase.length < 12) { alert("Enter the passphrase you used when saving the identity."); return; }
+
+  let envelope = null;
+  try { envelope = JSON.parse(localStorage.getItem("pidx_identity_vault") || "null"); } catch (_) { envelope = null; }
+  if (!envelope) { if (status) { status.textContent = "NO SAVED IDENTITY"; status.style.color = "#ffaa00"; } return; }
+
+  try {
+    const data = await SecurityVault.open(envelope, passphrase);
+    applyResonanceRecord(data);
+    if (passEl) passEl.value = "";
+    logMemory("Encrypted identity unlocked locally.", "#00ffcc");
+  } catch (_) {
+    if (status) { status.textContent = "UNLOCK FAILED"; status.style.color = "#ff4444"; }
+    logMemory("Encrypted identity unlock failed.", "#ff4444");
+  }
+}
+
+// Older builds wrote the raw identity string into localStorage. Purge it on the
+// next load so existing users are not left with plaintext PII on disk.
+function scrubLegacyPii() {
+  try {
+    const raw = localStorage.getItem("ebank_resonance_data");
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (data && typeof data === "object" && "humanId" in data) {
+      delete data.humanId;
+      data.v = 2;
+      localStorage.setItem("ebank_resonance_data", JSON.stringify(data));
+    }
+  } catch (_) {
+    try { localStorage.removeItem("ebank_resonance_data"); } catch (_) {}
+  }
 }
 
 // ------------------------------------------------- tokens + security scan
@@ -571,7 +911,7 @@ async function loadTokens() {
 
   const grid = $("token-grid");
   if (!grid) return;
-  grid.innerHTML = "";
+  clearEl(grid);
 
   // --- render each card from validated primitives (no raw interpolation) ---
   tokens.forEach(t => {
@@ -750,7 +1090,7 @@ function runSafety() {
 function loadGrids() {
   const vg = $("vault-grid");
   if (vg) {
-    vg.innerHTML = "";
+    clearEl(vg);
     VAULTS_DATA.forEach(v => {
       const el = document.createElement("div");
       el.className = "card small vault-card";
@@ -776,7 +1116,7 @@ function loadGrids() {
 
   const mg = $("mining-grid");
   if (mg) {
-    mg.innerHTML = "";
+    clearEl(mg);
     MINING_DATA.forEach(p => {
       const el = document.createElement("div");
       el.className = "card small mining-card";
@@ -1034,17 +1374,23 @@ async function withdrawPosition() {
 
 // ------------------------------------------------------------------ boot
 function restoreResonance() {
+  scrubLegacyPii();
+  let hasVault = false;
+  try { hasVault = !!localStorage.getItem("pidx_identity_vault"); } catch (_) {}
+  if (hasVault) {
+    const status = $("resonance-status");
+    if (status) { status.textContent = "IDENTITY LOCKED"; status.style.color = "#ffaa00"; }
+  }
+
   const savedRes = localStorage.getItem("ebank_resonance_data");
   if (!savedRes) return;
   try {
     const data = JSON.parse(savedRes);
-    if ($("resonance-freq")) $("resonance-freq").textContent = data.freq + " MHz";
-    if ($("resonance-band")) { $("resonance-band").textContent = data.band; $("resonance-band").style.color = "#00ffcc"; }
-    if ($("resonance-soul-status")) { $("resonance-soul-status").textContent = data.isGuest ? "IMMORTAL (GUEST)" : "IMMORTAL"; $("resonance-soul-status").style.color = "#00ffcc"; }
-    if ($("resonance-status")) { $("resonance-status").textContent = "PROTOCOL ACTIVE"; $("resonance-status").style.color = "#00ffcc"; }
-    const btn = $("resonance-initiate-btn"); if (btn) { btn.textContent = "IMMORTALITY ACTIVE"; btn.style.background = "#333"; btn.style.color = "#00ffcc"; btn.disabled = true; }
-    const input = $("resonance-human-id"); if (input) { input.value = data.humanId; input.disabled = true; }
-    if (data.startTime) startResonanceTimer(data.startTime);
+    applyResonanceRecord(data);
+    if (hasVault) {
+      const status = $("resonance-status");
+      if (status) { status.textContent = "IDENTITY LOCKED"; status.style.color = "#ffaa00"; }
+    }
   } catch (_) {}
 }
 
@@ -1264,6 +1610,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   $("connect-wallet-btn")?.addEventListener("click", connectWallet);
   $("resonance-initiate-btn")?.addEventListener("click", initiateResonance);
+  $("resonance-unlock-btn")?.addEventListener("click", unlockIdentity);
   $("scan-lock-btn")?.addEventListener("click", scanAndLockPositions);
   $("withdraw-lock-btn")?.addEventListener("click", withdrawPosition);
 
@@ -1285,14 +1632,20 @@ window.addEventListener("DOMContentLoaded", () => {
 // Expose for the standalone guard test harness.
 window.PIDX_APP = {
   EIP7702Guard: EIP7702Guard,
+  SecurityVault: SecurityVault,
   sanitizeHtml: sanitizeHtml,
   safeUrl: safeUrl,
   isAddress: isAddress,
   secureRandomHex: secureRandomHex,
+  clearEl: clearEl,
   jsonRpc: jsonRpc,
   erc20BalanceOf: erc20BalanceOf,
   updateBotGate: updateBotGate,
   fetchLockedPositions: fetchLockedPositions,
   refreshBurnCounter: refreshBurnCounter,
-  refreshRpcHealth: refreshRpcHealth
+  refreshRpcHealth: refreshRpcHealth,
+  initiateResonance: initiateResonance,
+  unlockIdentity: unlockIdentity,
+  scrubLegacyPii: scrubLegacyPii,
+  restoreResonance: restoreResonance
 };

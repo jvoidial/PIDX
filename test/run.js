@@ -3,6 +3,7 @@
 // Test runner: executes every suite and exits non-zero on any failure.
 const suites = [
   require("./security.test"),
+  require("./hardening.test"),
   require("./locker.test"),
   require("./upgrades.test")
 ];

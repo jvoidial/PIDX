@@ -9,12 +9,17 @@
   - script-src              : only our own JS + the two pinned CDN libs (locked by SRI below).
                               No 'unsafe-inline' => inline <script> and inline event handlers are dead on arrival.
   - connect-src             : only the APIs this app really talks to (DexScreener, GoPlus, Base RPC) + same-origin files.
+  - object/frame/child/worker/media-src: 'none' => no plugin, embed, worker or media abuse.
+  - script-src-attr         : 'none' => inline event handlers (onclick=...) are refused even if script-src changes.
+  - require-trusted-types-for 'script': DOM XSS sinks (innerHTML, eval, ...) only accept TrustedHTML,
+                              and only the pinned DOMPurify policy may mint it. The runtime never
+                              assigns innerHTML; it builds nodes with DOM APIs.
   - object-src/base-uri/form-action: 'none' => no plugin abuse, no <base> hijack, no form exfiltration.
   NOTE: frame-ancestors / report-to are header-only directives and are ignored in a <meta> tag,
         so they are intentionally omitted. If you ever move off GitHub Pages, also send
         X-Frame-Options: DENY, X-Content-Type-Options: nosniff and frame-ancestors 'none' as HTTP headers.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.dexscreener.com https://api.geckoterminal.com https://api.gopluslabs.io https://mainnet.base.org https://base-rpc.publicnode.com wss://mainnet.base.org; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.dexscreener.com https://api.geckoterminal.com https://api.gopluslabs.io https://mainnet.base.org https://base-rpc.publicnode.com wss://mainnet.base.org; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; trusted-types dompurify; require-trusted-types-for 'script'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>✧ THE COSMIC SCRIBE ✧</title>
 <link rel="stylesheet" href="style.css?v=100130">
@@ -80,7 +85,8 @@
     <div style="background: linear-gradient(135deg, rgba(255,0,85,0.05) 0%, rgba(0,0,0,0.9) 100%); border: 1px solid #ff0055; border-radius: 16px; padding: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
         <div>
           <h3 style="color: #ff0055; font-family: monospace; font-size: 1.1rem; margin: 0;">SIGNATURE GUARD ACTIVE</h3>
-          <p style="color: #8899a6; font-size: 0.75rem; margin-top: 5px;">Blocks eth_sign, eth_signTransaction, personal_sign and wallet-delegation (authorizationList) drainers before any wallet popup.</p>
+          <p style="color: #8899a6; font-size: 0.75rem; margin-top: 5px;">Blocks eth_sign, personal_sign, every eth_signTypedData* request (Permit / Permit2 / Seaport), EIP-7715 permission grants and wallet-delegation (authorizationList) drainers before any wallet popup. Patches every injected provider, including EIP-6963 wallets.</p>
+          <p style="color: #8899a6; font-size: 0.7rem; margin-top: 5px;">Post-quantum posture: local secrets use AES-256-GCM (≈128-bit security under Grover) with PBKDF2-SHA-256. Wallet signatures remain classical ECDSA/secp256k1, which is not post-quantum; migrating those depends on wallet and chain support. No browser-native ML-KEM/ML-DSA exists yet, so no quantum key exchange is claimed.</p>
         </div>
         <div id="eip-guard-badge" style="background: rgba(0,255,204,0.1); border: 1px solid #00ffcc; padding: 6px 14px; border-radius: 20px; color: #00ffcc; font-family: monospace; font-size: 0.8rem; font-weight: bold;">ENABLED</div>
     </div>
@@ -114,9 +120,16 @@
         </div>
       </div>
       <div id="resonance-input-div" style="margin-top:15px; border-top:1px dashed #00ffcc; padding-top:15px;">
-        <p style="color:#00ffcc; font-size:0.75rem; margin-bottom:8px;">🧬 HUMAN IDENTITY INPUT (NHS Barcode / Personal ID):</p>
-        <input type="text" id="resonance-human-id" placeholder="Enter your identity code..." style="width:100%; padding:10px; background:#000; border:1px solid #00ffcc; color:#00ffcc; font-family:monospace; margin-bottom:10px; border-radius:4px; box-sizing:border-box;">
+        <p style="color:#00ffcc; font-size:0.75rem; margin-bottom:8px;">🧬 OPTIONAL IDENTITY SALT (any phrase — never transmitted):</p>
+        <input type="text" id="resonance-human-id" autocomplete="off" spellcheck="false" placeholder="Any phrase. Held in memory, never stored in plaintext." style="width:100%; padding:10px; background:#000; border:1px solid #00ffcc; color:#00ffcc; font-family:monospace; margin-bottom:10px; border-radius:4px; box-sizing:border-box;">
+        <p style="color:#8899a6; font-size:0.68rem; margin-bottom:10px; line-height:1.5;">Do not enter an NHS number, passport number or anything you would not paste in public. This value stays in this tab's memory by default. It is never sent over the network.</p>
+        <label style="display:flex; align-items:flex-start; gap:8px; color:#8899a6; font-size:0.7rem; margin-bottom:8px; cursor:pointer;">
+          <input type="checkbox" id="resonance-remember" style="margin-top:2px; accent-color:#00ffcc;">
+          <span>Remember on this device (encrypted locally with AES-256-GCM)</span>
+        </label>
+        <input type="password" id="resonance-passphrase" autocomplete="new-password" placeholder="Passphrase (12+ chars) — only needed to save or unlock" style="width:100%; padding:10px; background:#000; border:1px solid #00ffcc; color:#00ffcc; font-family:monospace; margin-bottom:10px; border-radius:4px; box-sizing:border-box;">
         <button id="resonance-initiate-btn" class="btn-primary" style="width:100%; background:#00ffcc; color:#000; border:none; padding:10px; border-radius:4px; font-weight:bold; cursor:pointer;">Initialize Resonance Protocol</button>
+        <button id="resonance-unlock-btn" style="width:100%; background:#111; color:#00ffcc; border:1px solid #00ffcc; padding:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-top:8px;">Unlock Saved Identity</button>
       </div>
     </div></div>
   </section>
