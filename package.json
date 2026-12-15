@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "compile": "node scripts/compile.js",
+    "compile:v2": "node scripts/compile-v2.js",
     "deploy": "node scripts/deploy.js",
     "verify": "node scripts/verify.js",
     "test": "node test/run.js",

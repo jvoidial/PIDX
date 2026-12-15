@@ -906,6 +906,61 @@ function recordHealth(id, patch) {
   tokenHealth.set(id, Object.assign(cur, patch));
 }
 
+// --- V2 tokenomics: rendered from tokenomics.json (single source of truth).
+async function loadTokenomics() {
+  const el = $("tokenomics-body");
+  if (!el) return;
+  let m;
+  try {
+    const r = await fetchWithTimeout("tokenomics.json", LOCAL_TIMEOUT);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    m = await r.json();
+  } catch (_) {
+    el.textContent = "Tokenomics model unavailable.";
+    return;
+  }
+  if (!m || !Array.isArray(m.allocations) || !m.gate || !m.price) {
+    el.textContent = "Tokenomics model invalid.";
+    return;
+  }
+  clearEl(el);
+  const table = document.createElement("table");
+  table.style.cssText = "width:100%; border-collapse:collapse;";
+  const head = document.createElement("tr");
+  ["ALLOCATION", "%", "TOKENS", "LOCK", "T0", "VEST"].forEach(h => {
+    const th = document.createElement("th");
+    th.textContent = h;
+    th.style.cssText = "text-align:left; padding:6px; color:#8899a6; border-bottom:1px solid #223344;";
+    head.appendChild(th);
+  });
+  table.appendChild(head);
+  m.allocations.forEach(a => {
+    const tr = document.createElement("tr");
+    [
+      String(a.name || ""),
+      Number(a.percent || 0).toFixed(1),
+      Number(a.tokens || 0).toLocaleString(),
+      a.burned ? "burned" : (a.lpLockMonths ? Number(a.lpLockMonths) + "m LP" : Number(a.lockMonths || 0) + "m"),
+      Number(a.t0Percent || 0) + "%",
+      Number(a.vestMonths || 0) ? Number(a.vestMonths) + "m" : "—"
+    ].forEach(v => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      td.style.cssText = "padding:6px; border-bottom:1px solid #112233;";
+      tr.appendChild(td);
+    });
+    table.appendChild(tr);
+  });
+  el.appendChild(table);
+  const note = document.createElement("p");
+  note.style.cssText = "margin-top:10px; color:#8899a6; font-size:0.72rem; line-height:1.5;";
+  note.textContent =
+    "Fixed supply " + Number(m.totalSupply).toLocaleString() + " · no mint · no owner · no balance-changing powers. " +
+    "Gate: " + Number(m.gate.minTokens).toLocaleString() + " PIDX ≈ $" +
+    (Number(m.gate.minTokens) * Number(m.price.publicSaleUsd)).toFixed(2) + " at the reference price.";
+  el.appendChild(note);
+}
+
 async function loadTokens() {
   let tokens = FALLBACK_TOKENS;
   try {
@@ -1708,6 +1763,7 @@ window.addEventListener("DOMContentLoaded", () => {
   generateAutoEngram();
   loadGrids();
   loadTokens();
+  loadTokenomics();
   runSafety();
   startBotsEngine();
   startAGIBrain();
