@@ -33,6 +33,8 @@
     "@ethersproject/providers": {
       "ws": "8.23.2"
     },
-    "tmp": "0.2.7"
+    "tmp": "0.2.7",
+    "cross-spawn": "7.1.2",
+    "serialize-javascript": "7.1.3"
   }
 }
