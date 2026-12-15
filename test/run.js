@@ -6,7 +6,8 @@ const suites = [
   require("./hardening.test"),
   require("./locker.test"),
   require("./upgrades.test"),
-  require("./magics.test")
+  require("./magics.test"),
+  require("./gate.test")
 ];
 
 (async () => {

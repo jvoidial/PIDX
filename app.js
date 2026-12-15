@@ -619,10 +619,17 @@ async function connectWallet() {
     if (!walletListenersBound && typeof window.ethereum.on === "function") {
       walletListenersBound = true;
       window.ethereum.on("accountsChanged", (accs) => {
-        if (!accs || !accs.length) { connectedWallet = null; if (btn) { btn.textContent = "Connect Wallet"; btn.style.background = "var(--white)"; } if (addrEl) addrEl.textContent = ""; return; }
+        if (!accs || !accs.length) {
+          connectedWallet = null;
+          if (btn) { btn.textContent = "Connect Wallet"; btn.style.background = "var(--white)"; }
+          if (addrEl) addrEl.textContent = "";
+          updateBotGate().catch(() => {});
+          return;
+        }
         if (!isAddress(accs[0])) return;
         connectedWallet = accs[0];
         if (addrEl) { addrEl.textContent = shortAddr(connectedWallet); addrEl.title = connectedWallet; }
+        updateBotGate().catch(() => {});
       });
       window.ethereum.on("chainChanged", () => window.location.reload());
     }
@@ -1496,28 +1503,86 @@ function startRpcHealth() {
 
 // --- Upgrade: token gate for the bots (requires >= 1,000 PIDX).
 let botGateUnlocked = false;
+let botGateTimer = null;
+
+function fmtPidx(v) {
+  return (Number(v) / 1e18).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+function setSafety(id, text, color) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = color;
+}
+async function updateWalletSafety() {
+  const revoke = $("safety-revoke");
+  if (!connectedWallet) {
+    setSafety("safety-state", "NO WALLET", "#ffaa00");
+    setSafety("safety-chain", "—", "var(--dim)");
+    setSafety("safety-delegation", "—", "var(--dim)");
+    setSafety("safety-gate", "—", "var(--dim)");
+    if (revoke) revoke.style.display = "none";
+    return;
+  }
+  if (revoke) {
+    revoke.href = "https://revoke.cash/address/" + connectedWallet + "?chainId=8453";
+    revoke.style.display = "inline";
+  }
+  let chainOk = null;
+  try {
+    const id = await window.ethereum.request({ method: "eth_chainId" });
+    chainOk = id === BASE_CHAIN_ID;
+    setSafety("safety-chain", chainOk ? "BASE" : "WRONG CHAIN (" + id + ")", chainOk ? "#00ffcc" : "#ff5c5c");
+  } catch (_) {
+    setSafety("safety-chain", "UNKNOWN", "#ffaa00");
+  }
+  let delegated = null;
+  try {
+    const code = await jsonRpc("eth_getCode", [connectedWallet, "latest"], 8000);
+    delegated = typeof code === "string" && code.toLowerCase().startsWith("0xef0100");
+    setSafety("safety-delegation", delegated ? "7702 DELEGATED" : "EOA", delegated ? "#ff5c5c" : "#00ffcc");
+  } catch (_) {
+    setSafety("safety-delegation", "UNKNOWN", "#ffaa00");
+  }
+  const state = delegated ? "DANGER" : (chainOk === false ? "WRONG CHAIN" : "OK");
+  setSafety("safety-state", state, state === "OK" ? "#00ffcc" : "#ff5c5c");
+}
+
 async function updateBotGate() {
   const dcaBtn = $("dca-btn"), gridBtn = $("grid-btn");
   const dcaStatus = $("dca-status"), gridStatus = $("grid-status");
-  if (!connectedWallet) {
+  const lock = (label, color) => {
     botGateUnlocked = false;
     [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = true; b.textContent = "Locked"; b.style.background = "#333"; b.style.color = "#888"; b.style.cursor = "not-allowed"; } });
-    [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = "LOCKED"; s.style.color = "#ffaa00"; s.style.borderColor = "#ffaa00"; } });
+    [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = label; s.style.color = color; s.style.borderColor = color; } });
+  };
+  updateWalletSafety().catch(() => {});
+  if (!connectedWallet) {
+    lock("LOCKED", "#ffaa00");
     return;
   }
-  let bal = 0n;
+  let bal;
   try { bal = await erc20BalanceOf(PIDX_ADDR, connectedWallet); }
-  catch (e) { logMemory("Token gate: could not read PIDX balance.", "#ffaa00"); return; }
+  catch (e) {
+    lock("UNVERIFIED", "#ff5c5c");
+    setSafety("safety-gate", "UNVERIFIED", "#ff5c5c");
+    logMemory("Token gate: could not read PIDX balance — locked.", "#ff5c5c");
+    return;
+  }
 
   botGateUnlocked = bal >= BOT_MIN_PIDX;
   if (botGateUnlocked) {
     [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = false; b.style.background = "#00ffcc"; b.style.color = "#000"; b.style.cursor = "pointer"; } });
     updateBotsUI(); // now owns the label: PAUSED (ready) / ACTIVE (running)
+    setSafety("safety-gate", "UNLOCKED · " + fmtPidx(bal) + " PIDX", "#00ffcc");
     logMemory("Bots unlocked: wallet holds ≥ 1,000 PIDX.", "#00ffcc");
   } else {
-    [dcaBtn, gridBtn].forEach(b => { if (b) { b.disabled = true; b.textContent = "Locked"; b.style.background = "#333"; b.style.color = "#888"; b.style.cursor = "not-allowed"; } });
-    [dcaStatus, gridStatus].forEach(s => { if (s) { s.textContent = "LOCKED"; s.style.color = "#ffaa00"; s.style.borderColor = "#ffaa00"; } });
+    lock("LOCKED", "#ffaa00");
+    setSafety("safety-gate", "LOCKED · " + fmtPidx(bal) + " / 1,000", "#ffaa00");
     logMemory("Bots locked: need ≥ 1,000 PIDX.", "#ffaa00");
+  }
+  if (botGateTimer === null) {
+    botGateTimer = setInterval(() => { if (connectedWallet) updateBotGate().catch(() => {}); }, 60000);
   }
 }
 
@@ -1665,6 +1730,7 @@ window.PIDX_APP = {
   jsonRpc: jsonRpc,
   erc20BalanceOf: erc20BalanceOf,
   updateBotGate: updateBotGate,
+  updateWalletSafety: updateWalletSafety,
   fetchLockedPositions: fetchLockedPositions,
   refreshBurnCounter: refreshBurnCounter,
   refreshRpcHealth: refreshRpcHealth,

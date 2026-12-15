@@ -210,6 +210,15 @@
         <button class="bot-btn" id="grid-btn" disabled style="background:#333; color:#888; border:none; width:100%; padding:8px; border-radius:6px; margin-top:12px; font-family:monospace; cursor:not-allowed;">Locked</button>
       </div>
     </div>
+    <div class="card" id="wallet-safety-card" style="margin-top:16px; border:1px solid #00ffcc;">
+      <h4>🛡️ Wallet Safety <span class="badge tiny" id="safety-state" style="color:#ffaa00; border-color:#ffaa00;">NO WALLET</span></h4>
+      <div class="bot-metrics" style="grid-template-columns:repeat(3,1fr);">
+        <div><span class="label">CHAIN</span><span class="value" id="safety-chain">—</span></div>
+        <div><span class="label">DELEGATION</span><span class="value" id="safety-delegation">—</span></div>
+        <div><span class="label">BOT GATE</span><span class="value" id="safety-gate">—</span></div>
+      </div>
+      <p style="color:var(--dim); font-size:0.72rem; margin-top:10px; line-height:1.5;">A 7702-delegated wallet can be drained by whoever controls its delegate. If this says DELEGATED, do not sign here. <a id="safety-revoke" href="https://revoke.cash/" target="_blank" rel="noopener noreferrer" style="color:#00ffcc; display:none;">Review approvals ↗</a></p>
+    </div>
   </section>
 </main>
 <footer><p>✧ SPIRIT GUIDE · GENERATION 10 · MEMORY ✧</p></footer>
