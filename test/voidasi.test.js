@@ -46,7 +46,8 @@ module.exports = async function run() {
     mintable: false,
     burnable: false,
     owner: null,
-    verifiedSource: true
+    verifiedSource: true,
+    lpLocked: false
   };
 
   const fragile = A.voidasiAssess(base);
@@ -57,8 +58,13 @@ module.exports = async function run() {
   s.ok("recommends treasury or LP",
     fragile.recommendations.some((r) => /treasury|LP|pool/i.test(r)));
 
-  const healthy = A.voidasiAssess({ ...base, treasuryPct: 20, poolPct: 5, floatTokens: 8e8 });
+  const healthy = A.voidasiAssess({ ...base, treasuryPct: 20, poolPct: 5, floatTokens: 8e8, lpLocked: true });
   s.eq("healthy verdict", healthy.verdict, "RESILIENT");
+  s.ok("unlocked LP caps liquidity",
+    A.voidasiAssess({ ...base, treasuryPct: 20, poolPct: 5, floatTokens: 8e8, lpLocked: false })
+      .components.find((c) => c.id === "liquidity").score <= 25);
+  s.ok("locked LP restores depth",
+    healthy.components.find((c) => c.id === "liquidity").score > 25);
 
   const bad = A.voidasiAssess({ ...base, mintable: true, burnable: true, owner: "0x1" });
   s.eq("powers zero immutability", bad.components.find((c) => c.id === "immutability").score, 0);
@@ -70,6 +76,14 @@ module.exports = async function run() {
     /FRAGILE|DEVELOPING|RESILIENT|CRITICAL/.test(w.document.getElementById("voidasi-verdict").textContent));
   s.ok("components rendered", /Custody/.test(w.document.getElementById("voidasi-components").textContent));
   s.ok("bitcoin table rendered", /21,000,000/.test(w.document.getElementById("voidasi-btc").textContent));
+
+  const fs = require("fs");
+  const path = require("path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+  const start = src.indexOf("function renderVoidASI");
+  const end = src.indexOf("async function startVoidASI");
+  s.ok("renderer avoids innerHTML",
+    start > -1 && end > start && !/innerHTML|insertAdjacentHTML|eval\(/.test(src.slice(start, end)));
 
   return s.done();
 };

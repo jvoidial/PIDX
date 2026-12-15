@@ -83,7 +83,7 @@ Do not airdrop from a snapshot you have not reconciled.
 
 ```bash
 npm run compile:v2       # compiles PIDXv2.sol to contracts/PIDXv2.json
-npm test                 # frontend suite (222 tests)
+npm test                 # frontend suite (225 tests)
 ```
 
 All must pass before deploying.

@@ -36,6 +36,8 @@ const LOCKER_ADDR = "0x06A958fF5d896Ba28411215d0CD56a2a5A1b35aD";
 // Upgrade constants.
 const PIDX_ADDR    = "0x172B97517c42f9491f6100333b9ea2e42a6D3181"; // PIDX V2 (deployed)
 const PIDX_V1_ADDR = "0x95c7e2d53f4b615a50d4468dfd5aff850dc17f0c"; // v1, compromised, disclosure only
+const PIDX_TREASURY = "0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C"; // V2 treasury
+const PIDX_PAIR     = "0x35f5f94F095202380bcCfcd9321fA40f5E5F8720"; // V2/WETH Uniswap v2 pair
 const BURN_ADDR    = "0x000000000000000000000000000000000000dEaD";
 const BASE_RPC     = "https://mainnet.base.org";
 const BASE_WS      = "wss://mainnet.base.org"; // WS-capable endpoint (falls back to polling)
@@ -1343,8 +1345,53 @@ const VOIDASI_FALLBACK = {
   mintable: false,
   burnable: false,
   owner: null,
-  verifiedSource: true
+  verifiedSource: true,
+  lpLocked: false
 };
+
+function voidasiWord(hex, index) {
+  const h = String(hex || "").replace(/^0x/, "");
+  return BigInt("0x" + (h.slice(index * 64, (index + 1) * 64) || "0"));
+}
+
+async function voidasiChainInputs() {
+  const call = (to, data) => jsonRpc("eth_call", [{ to, data }, "latest"], 6000);
+  const bal = "0x70a08231" + PIDX_TREASURY.slice(2).toLowerCase().padStart(64, "0");
+  const [supplyHex, treasuryHex, reservesHex, token0Hex, lpTotalHex, lpTreasuryHex, code] = await Promise.all([
+    call(PIDX_ADDR, "0x18160ddd"),
+    call(PIDX_ADDR, bal),
+    call(PIDX_PAIR, "0x0902f1ac"),
+    call(PIDX_PAIR, "0x0dfe1681"),
+    call(PIDX_PAIR, "0x18160ddd"),
+    call(PIDX_PAIR, bal),
+    jsonRpc("eth_getCode", [PIDX_ADDR, "latest"], 6000)
+  ]);
+
+  const supply = Number(voidasiWord(supplyHex, 0)) / 1e18;
+  if (!(supply > 0)) return null;
+  const treasury = Number(voidasiWord(treasuryHex, 0)) / 1e18;
+  const r0 = Number(voidasiWord(reservesHex, 0)) / 1e18;
+  const r1 = Number(voidasiWord(reservesHex, 1)) / 1e18;
+  const token0 = "0x" + String(token0Hex || "").replace(/^0x/, "").slice(-40);
+  const pidxReserve = token0.toLowerCase() === PIDX_ADDR.toLowerCase() ? r0 : r1;
+  const lpTotal = Number(voidasiWord(lpTotalHex, 0));
+  const lpTreasury = Number(voidasiWord(lpTreasuryHex, 0));
+  const c = String(code || "").toLowerCase();
+
+  return {
+    supply,
+    treasuryPct: (treasury / supply) * 100,
+    poolPct: (pidxReserve / supply) * 100,
+    floatTokens: supply - treasury,
+    gateMin: 1000,
+    mintable: c.includes("40c10f19"),
+    burnable: c.includes("9dc29fac"),
+    owner: c.includes("8da5cb5b") ? "present" : null,
+    lpLocked: false,
+    lpShare: lpTotal > 0 ? lpTreasury / lpTotal : 0,
+    verifiedSource: true
+  };
+}
 
 function voidasiAssess(i) {
   const clamp = (n) => Math.max(0, Math.min(100, n));
@@ -1357,7 +1404,10 @@ function voidasiAssess(i) {
 
   const components = [
     { id: "custody", label: "Custody distribution", weight: 30, score: clamp(100 - treasuryPct) },
-    { id: "liquidity", label: "Liquidity depth", weight: 25, score: clamp(Math.log10(1 + poolPct * 1e4) * 33) },
+    { id: "liquidity", label: "Liquidity depth", weight: 25,
+      score: i.lpLocked === false
+        ? Math.min(clamp(Math.log10(1 + poolPct * 1e4) * 33), 25)
+        : clamp(Math.log10(1 + poolPct * 1e4) * 33) },
     { id: "immutability", label: "Contract immutability", weight: 20,
       score: (i.mintable ? 0 : 40) + (i.burnable ? 0 : 30) + (i.owner ? 0 : 30) },
     { id: "liveness", label: "Chain liveness", weight: 10,
@@ -1450,26 +1500,32 @@ function renderVoidASI(a) {
 async function startVoidASI() {
   let m = { ...VOIDASI_FALLBACK };
   try {
-    const r = await fetchWithTimeout("tokenomics.json", LOCAL_TIMEOUT);
-    if (r.ok) {
-      const j = await r.json();
-      if (j && j.deployed && j.deployed.address) {
-        const supply = Number(j.totalSupply) || 1e9;
-        const treasuryPct = Number(j.deployed.treasury_pct);
-        m = {
-          supply,
-          treasuryPct,
-          poolPct: Number(j.deployed.pool_pct),
-          floatTokens: Number(j.deployed.float_tokens) || supply * (1 - treasuryPct / 100),
-          gateMin: Number(j.gate && j.gate.minTokens) || 1000,
-          mintable: !!j.deployed.mintable,
-          burnable: !!j.deployed.burnable,
-          owner: j.deployed.owner || null,
-          verifiedSource: true
-        };
+    const live = await voidasiChainInputs();
+    if (live) m = { ...m, ...live };
+  } catch (_) {
+    try {
+      const r = await fetchWithTimeout("tokenomics.json", LOCAL_TIMEOUT);
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.deployed && j.deployed.address) {
+          const supply = Number(j.totalSupply) || 1e9;
+          const treasuryPct = Number(j.deployed.treasury_pct);
+          m = {
+            supply,
+            treasuryPct,
+            poolPct: Number(j.deployed.pool_pct),
+            floatTokens: Number(j.deployed.float_tokens) || supply * (1 - treasuryPct / 100),
+            gateMin: Number(j.gate && j.gate.minTokens) || 1000,
+            mintable: !!j.deployed.mintable,
+            burnable: !!j.deployed.burnable,
+            owner: j.deployed.owner || null,
+            verifiedSource: true,
+            lpLocked: !!j.deployed.lp_locked
+          };
+        }
       }
-    }
-  } catch (_) { /* fallback facts above */ }
+    } catch (_) { /* constants above */ }
+  }
 
   const render = () => {
     const seen = (lastBlockNum != null && engineStartBlock != null) ? Math.max(0, lastBlockNum - engineStartBlock) : 0;
