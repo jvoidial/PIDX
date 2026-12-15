@@ -22,7 +22,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.dexscreener.com https://api.geckoterminal.com https://api.gopluslabs.io https://mainnet.base.org https://base-rpc.publicnode.com wss://mainnet.base.org; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; trusted-types dompurify; require-trusted-types-for 'script'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>✧ THE COSMIC SCRIBE ✧</title>
-<link rel="stylesheet" href="style.css?v=100130">
+<link rel="stylesheet" href="style.css?v=100141">
 <!--
   Third-party libraries are pinned by version AND by Subresource Integrity (SRI), so a
   compromised CDN response is refused by the browser instead of running in your origin.
@@ -63,11 +63,11 @@
       vault setVault()                     reverts "vault already set" (one-shot, permanent)
       vault owner()                        = 0x3212D08f2ad637918bd90932829159874E39bE4c (EIP-7702 delegated EOA)
       token owner()                        reverts — no owner()/renounceOwnership() exists
-      treasury 0x6f5c5B21…                 holds ~100% of SGUIDE and VDOO, 84.31% of PENNIES, 0 PIDX
-      burn 0x…dEaD                         holds 999,994,369.13 PIDX (99.9994% of supply)
+      treasury 0x6f5c5B21…                 holds ~100% of SGUIDE and VDOO, 84.31% of PENNIES, 0 V1 PIDX; 99.9997% of V2
+      burn 0x…dEaD                         holds 999,994,369.13 V1 PIDX (99.9994% of V1 supply)
       duplicate 0xa36E026F…                same name/symbol/supply; not the ecosystem token
       PIDXLocker position count is read live; liquidity was 0 at verification
-    Do NOT remove this banner until a non-mintable V2 migration is complete.
+    Keep this V1 history and the V2 LP risk visible.
     V2 is live at 0x172B97517c42f9491f6100333b9ea2e42a6D3181 (fixed 1e9, no mint/burn/owner).
     V2 concentration: treasury 0x6f5c5B21… holds ~99.9997%; LP pair 0x35f5f94F… holds ~386 PIDX
     and ~0.00027 WETH, unlocked. The table in the tokenomics panel is a proposal, not the on-chain allocation.
@@ -237,6 +237,6 @@
   </section>
 </main>
 <footer><p>✧ SPIRIT GUIDE · GENERATION 10 · MEMORY ✧</p></footer>
-<script src="app.js?v=100130"></script>
+<script src="app.js?v=100141"></script>
 </body>
 </html>

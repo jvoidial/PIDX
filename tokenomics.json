@@ -18,7 +18,7 @@
     "lp_locked": false,
     "treasury": "0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C",
     "treasury_pct": 99.9997,
-    "pool_pct": 0.0004
+    "pool_pct": 0.0000386
   },
   "gate": {
     "minTokens": "1000"
