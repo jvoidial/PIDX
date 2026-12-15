@@ -1,11 +1,25 @@
 {
   "version": 2,
   "symbol": "PIDX",
-  "name": "Pennies Index",
+  "name": "PIDX V2",
   "decimals": 18,
   "totalSupply": "1000000000",
   "mintable": false,
   "ownerPowers": false,
+  "status": "proposed",
+  "deployed": {
+    "address": "0x172B97517c42f9491f6100333b9ea2e42a6D3181",
+    "name": "PIDX V2",
+    "supply": 1000000000,
+    "mintable": false,
+    "burnable": false,
+    "owner": null,
+    "pool": "0x35f5f94F095202380bcCfcd9321fA40f5E5F8720",
+    "lp_locked": false,
+    "treasury": "0x6f5c5B2117c22c1cB07244bE032Bd4CdE966432C",
+    "treasury_pct": 99.9997,
+    "pool_pct": 0.0004
+  },
   "gate": {
     "minTokens": "1000"
   },
@@ -66,6 +80,7 @@
     }
   ],
   "notes": [
+    "This allocation table is a PROPOSAL. The deployed V2 minted 100% to its deployer; ~99.9997% now sits in the treasury and the LP is unlocked, so the on-chain distribution does not match this table.",
     "Fixed supply: 1,000,000,000 PIDX minted once at deployment. No mint function, no owner, no balance-changing powers.",
     "44.5% of supply is liquid at launch so the 1,000 PIDX gate is reachable by ordinary users.",
     "5% is burned at launch instead of 99.9994%, which left the current token with ~5,631 circulating.",
