@@ -669,35 +669,68 @@ function logMemory(msg, color) {
   loadMemory();
 }
 
-// ------------------------------------------------------------ simulations
-function startSimulations() {
-  let block = 53318083, time = 0;
-  setInterval(() => {
-    time += 0.1; block++;
-    if ($("live-block")) $("live-block").textContent = block.toLocaleString();
-    if ($("val-continuity")) $("val-continuity").textContent = (0.999 + Math.sin(time) * 0.001).toFixed(4);
-    if ($("val-coherence")) $("val-coherence").textContent = (0.9356 + Math.sin(time * 0.8) * 0.002).toFixed(4);
-    if ($("val-persistence")) $("val-persistence").textContent = (379 + Math.floor(time / 10)) + " blocks";
-    if ($("val-voxels")) $("val-voxels").textContent = 7 + Math.round(Math.sin(time * 0.5));
-    const coh = parseFloat($("val-coherence")?.textContent) || 0.9356;
-    const apy = 0.15 + (coh * 0.05);
+// ------------------------------------------------------------ chain engine
+// Every metric below is read from Base. No counters, no Math.sin, no random.
+let engineStartBlock = null;
+let lastBlockNum = null;
+let lastBlockAt = 0;
+let lastGasUsed = null;
+let lastBaseFeeGwei = null;
+let lastRegularity = null;
+const blockTimes = [];
+
+function startChainEngine() {
+  refreshBlockStats();
+  updateEngineMetrics();
+  setInterval(updateEngineMetrics, 1000);
+  setInterval(refreshBlockStats, 15000);
+}
+
+async function refreshBlockStats() {
+  try {
+    const b = await jsonRpc("eth_getBlockByNumber", ["latest", false], 8000);
+    if (b && b.gasUsed) lastGasUsed = parseInt(b.gasUsed, 16);
+    if (b && b.baseFeePerGas) lastBaseFeeGwei = Number(BigInt(b.baseFeePerGas)) / 1e9;
+  } catch (_) { /* keep the previous sample */ }
+}
+
+function updateEngineMetrics() {
+  const seen = (lastBlockNum != null && engineStartBlock != null) ? Math.max(0, lastBlockNum - engineStartBlock) : 0;
+  const avg = blockTimes.length ? blockTimes.reduce((a, b) => a + b, 0) / blockTimes.length : null;
+  lastRegularity = avg == null ? null : Math.max(0, Math.min(1, 1 - Math.abs(avg - 2) / 2));
+
+  if ($("val-persistence")) $("val-persistence").textContent = seen + " blocks";
+  if ($("val-continuity")) $("val-continuity").textContent = avg == null ? "— s" : avg.toFixed(2) + " s";
+  if ($("val-coherence")) $("val-coherence").textContent = lastRegularity == null ? "—" : lastRegularity.toFixed(4);
+  if ($("val-voxels")) $("val-voxels").textContent = lastGasUsed == null ? "— gas" : lastGasUsed.toLocaleString() + " gas";
+  if ($("val-energy")) $("val-energy").textContent = lastBaseFeeGwei == null ? "— gwei" : lastBaseFeeGwei.toFixed(3) + " gwei";
+
+  const age = lastBlockAt ? Date.now() - lastBlockAt : Infinity;
+  const status = age < 10000 ? "LIVE" : (age < 60000 ? "STALE" : "OFFLINE");
+  if ($("val-engine")) {
+    $("val-engine").textContent = status;
+    $("val-engine").style.color = status === "LIVE" ? "#00ffcc" : (status === "STALE" ? "#ffaa00" : "#ff5c5c");
+  }
+
+  if (lastRegularity != null) {
+    const apy = 0.15 + lastRegularity * 0.05;
     if ($("ebank-apy")) $("ebank-apy").textContent = (apy * 100).toFixed(2) + "%";
-    if ($("immunity-score")) $("immunity-score").textContent = (99.8 - (1 - coh) * 10).toFixed(2) + "%";
-  }, 1000);
-  setInterval(() => {
-    const phases = ["OPEN", "CLOSING", "VEILED"];
-    const p = phases[Math.floor(Math.random() * phases.length)];
+    if ($("immunity-score")) $("immunity-score").textContent = (99.8 - (1 - lastRegularity) * 10).toFixed(2) + "%";
+    const phase = lastRegularity >= 0.8 ? "OPEN" : (lastRegularity >= 0.5 ? "CLOSING" : "VEILED");
     const veil = $("v-veil");
-    if (veil) { veil.textContent = p; veil.style.color = p === "OPEN" ? "#00ffcc" : (p === "VEILED" ? "#ff4444" : "#ffaa00"); }
-    logMemory("Veil shifted to " + p + ".", p === "VEILED" ? "#ff4444" : "#00ffcc");
-  }, 15000);
+    if (veil && veil.textContent !== phase) {
+      veil.textContent = phase;
+      veil.style.color = phase === "OPEN" ? "#00ffcc" : (phase === "VEILED" ? "#ff4444" : "#ffaa00");
+      logMemory("Veil shifted to " + phase + ".", phase === "VEILED" ? "#ff4444" : "#00ffcc");
+    }
+  }
 }
 
 // -------------------------------------------------------------- eBank
 let ebankPrincipal = 1000.00, ebankYield = 0.0;
 function startEbankEngine() {
   setInterval(() => {
-    const coh = parseFloat($("val-coherence")?.textContent) || 0.9356;
+    const coh = lastRegularity == null ? 0.7 : lastRegularity;
     const apy = 0.15 + (coh * 0.05);
     const perSec = Math.pow(1 + apy, 1 / 31536000) - 1;
     const earned = ebankPrincipal * perSec;
@@ -1480,8 +1513,18 @@ function setRpcStatus(text, color) {
   if (el) { el.textContent = text; el.style.color = color; }
 }
 function setLiveBlock(n) {
+  if (!Number.isFinite(n)) return;
+  const now = Date.now();
+  if (lastBlockNum != null && n > lastBlockNum && lastBlockAt) {
+    const dt = (now - lastBlockAt) / 1000;
+    if (dt > 0 && dt < 120) { blockTimes.push(dt); if (blockTimes.length > 20) blockTimes.shift(); }
+  }
+  lastBlockNum = n;
+  lastBlockAt = now;
+  if (engineStartBlock == null) engineStartBlock = n;
   const liveBlock = $("live-block");
-  if (liveBlock && Number.isFinite(n)) liveBlock.textContent = n.toLocaleString();
+  if (liveBlock) liveBlock.textContent = n.toLocaleString();
+  updateEngineMetrics();
 }
 
 async function refreshRpcHealth() {
@@ -1758,7 +1801,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("scan-lock-btn")?.addEventListener("click", scanAndLockPositions);
   $("withdraw-lock-btn")?.addEventListener("click", withdrawPosition);
 
-  startSimulations();
+  startChainEngine();
   startEbankEngine();
   generateAutoEngram();
   loadGrids();
@@ -1787,6 +1830,8 @@ window.PIDX_APP = {
   erc20BalanceOf: erc20BalanceOf,
   updateBotGate: updateBotGate,
   updateWalletSafety: updateWalletSafety,
+  setLiveBlock: setLiveBlock,
+  updateEngineMetrics: updateEngineMetrics,
   fetchLockedPositions: fetchLockedPositions,
   refreshBurnCounter: refreshBurnCounter,
   refreshRpcHealth: refreshRpcHealth,
