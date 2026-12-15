@@ -991,8 +991,8 @@ async function hydrateToken(t) {
           return bu > au ? b : a;
         }, pairs[0]);
         const usd = Number(best?.liquidity?.usd) || 0;
-        setBadge(tvlEl, "$" + usd.toFixed(2), "badge tiny");
-        recordHealth(id, { liq: usd });
+        if (usd < 1) { setBadge(tvlEl, "NO LIQUIDITY", "badge empty"); recordHealth(id, { liq: 0 }); }
+        else { setBadge(tvlEl, "$" + usd.toFixed(2), "badge tiny"); recordHealth(id, { liq: usd }); }
       } else {
         // DexScreener returned nothing: discover the deepest pool from
         // GeckoTerminal directly (no stale hardcoded pool id), then fall back to
@@ -1002,7 +1002,8 @@ async function hydrateToken(t) {
           const pool = typeof t.pool === "string" ? t.pool : "";
           if (pool) gecko = await geckoPoolReserve(pool);
         }
-        if (gecko != null) { setBadge(tvlEl, "$" + gecko.toFixed(2), "badge tiny"); recordHealth(id, { liq: gecko }); }
+        if (gecko != null && gecko < 1) { setBadge(tvlEl, "NO LIQUIDITY", "badge empty"); recordHealth(id, { liq: 0 }); }
+        else if (gecko != null) { setBadge(tvlEl, "$" + gecko.toFixed(2), "badge tiny"); recordHealth(id, { liq: gecko }); }
         else { setBadge(tvlEl, "LOW DATA", "badge empty"); recordHealth(id, { liq: null }); }
       }
     } catch (e) {
@@ -1524,12 +1525,34 @@ async function updateBotGate() {
 // Reads the locker's PositionLocked logs over a small recent window. Public
 // RPCs reject large ranges and rate-limit, so we cap the span and fall back.
 const LOCKED_EVENT_TOPIC = "0x6e0460fc7ebeeb5da97c6c08ef8c5f5eafbde2370852b66517c8efbcff9f99d6";
+function setLockerStatus(text, color) {
+  const el = $("locker-status");
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = color;
+}
+
 async function fetchLockedPositions() {
   const listEl = $("locked-positions-list");
   if (listEl) listEl.textContent = "Scanning recent blocks for locks...";
+  setLockerStatus("CHECKING", "#ffaa00");
   try {
     const headHex = await jsonRpc("eth_blockNumber", []);
     const head = parseInt(headHex, 16);
+    // NPM.balanceOf(locker) is the real position count; a static "ACTIVE" is not a status.
+    try {
+      const balHex = await jsonRpc("eth_call", [{
+        to: NPM_ADDR,
+        data: "0x70a08231" + LOCKER_ADDR.slice(2).toLowerCase().padStart(64, "0")
+      }, "latest"], 8000);
+      const positions = balHex && balHex !== "0x" ? BigInt(balHex) : 0n;
+      setLockerStatus(
+        positions === 0n ? "NO POSITIONS" : positions.toString() + (positions === 1n ? " POSITION" : " POSITIONS"),
+        positions === 0n ? "#ff5c5c" : "#00ffcc"
+      );
+    } catch (_) {
+      setLockerStatus("UNKNOWN", "#ffaa00");
+    }
     const logs = await jsonRpc("eth_getLogs", [{
       fromBlock: "0x" + (head - LOG_WINDOW).toString(16),
       toBlock: "latest",
@@ -1557,6 +1580,7 @@ async function fetchLockedPositions() {
       });
     }
   } catch (e) {
+    setLockerStatus("UNKNOWN", "#ffaa00");
     if (listEl) listEl.textContent = "Lock data unavailable (RPC rate-limited). Try again shortly.";
   }
 }
